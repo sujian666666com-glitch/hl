@@ -34,74 +34,72 @@
 
 ```mermaid
 graph TB
-    subgraph 输入层["📥 输入层"]
-        A1[摄像头]
-        A2[视频文件]
-        A3[RTSP流]
-    end
+    A1[摄像头] --> B1
+    A2[视频文件] --> B1
+    A3[RTSP流] --> B1
 
-    subgraph 检测层["🔍 检测层"]
-        B1[YOLO Pose 模型]
-        B2[关键点提取]
-        B3[置信度过滤]
-    end
+    B1[YOLO Pose 模型] --> B2[关键点提取]
+    B2 --> B3[置信度过滤]
 
-    subgraph 追踪层["👥 追踪层"]
-        C1[ByteTrack 追踪器]
-        C2[关键点平滑]
-        C3[轨迹管理]
-    end
+    B3 --> C1[ByteTrack 追踪器]
+    C1 --> C2[关键点平滑]
+    C2 --> C3[轨迹管理]
 
-    subgraph 识别层["🎯 识别层"]
-        D1[滑窗缓冲]
-        D2[特征提取]
-        D3[动作分类器]
-    end
+    C3 --> D1[滑窗缓冲]
+    D1 --> D2[特征提取]
+    D2 --> D3[动作分类器]
 
-    subgraph 分析层["📊 分析层"]
-        E1[统计聚合]
-        E2[次数统计]
-        E3[时长计算]
-    end
+    D3 --> E1[统计聚合]
+    E1 --> E2[次数统计]
+    E2 --> E3[时长计算]
 
-    subgraph 输出层["📤 输出层"]
-        F1[骨架叠加]
-        F2[实时预览]
-        F3[报告导出]
-    end
+    E3 --> F1[骨架叠加]
+    F1 --> F2[实时预览]
+    F2 --> F3[报告导出]
 
-    A1 --> B1
-    A2 --> B1
-    A3 --> B1
-    B1 --> B2 --> B3
-    B3 --> C1 --> C2 --> C3
-    C3 --> D1 --> D2 --> D3
-    D3 --> E1 --> E2 --> E3
-    E3 --> F1 --> F2 --> F3
+    style A1 fill:#e1f5fe
+    style A2 fill:#e1f5fe
+    style A3 fill:#e1f5fe
+    style B1 fill:#fff3e0
+    style B2 fill:#fff3e0
+    style B3 fill:#fff3e0
+    style C1 fill:#f3e5f5
+    style C2 fill:#f3e5f5
+    style C3 fill:#f3e5f5
+    style D1 fill:#e8f5e9
+    style D2 fill:#e8f5e9
+    style D3 fill:#e8f5e9
+    style E1 fill:#fce4ec
+    style E2 fill:#fce4ec
+    style E3 fill:#fce4ec
+    style F1 fill:#e0f2f1
+    style F2 fill:#e0f2f1
+    style F3 fill:#e0f2f1
 ```
 
 ### 视频处理流程
 
 ```mermaid
 flowchart LR
-    subgraph 上传["📤 上传"]
-        A[选择视频文件] --> B[格式验证]
-        B --> C{验证通过?}
-    end
+    A[选择视频文件] --> B[格式验证]
+    B --> C{验证通过?}
+    C -->|是| D[读取视频帧]
+    C -->|否| E[返回错误]
+    D --> F[姿态检测]
+    F --> G[动作分类]
+    G --> H[绘制骨架]
+    H --> I[生成处理视频]
+    I --> J[显示统计]
+    J --> K[下载/导出]
 
-    subgraph 处理["⚙️ 处理"]
-        C -->|是| D[读取视频帧]
-        C -->|否| E[返回错误]
-        D --> F[姿态检测]
-        F --> G[动作分类]
-        G --> H[绘制骨架]
-    end
-
-    subgraph 输出["📥 输出"]
-        H --> I[生成处理视频]
-        I --> J[显示统计]
-        J --> K[下载/导出]
-    end
+    style A fill:#e3f2fd
+    style D fill:#fff8e1
+    style F fill:#fff8e1
+    style G fill:#fff8e1
+    style H fill:#fff8e1
+    style I fill:#e8f5e9
+    style J fill:#e8f5e9
+    style K fill:#e8f5e9
 ```
 
 ### 动作识别流程
