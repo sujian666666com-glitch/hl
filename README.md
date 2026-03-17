@@ -34,97 +34,69 @@
 
 ```mermaid
 graph TB
-    A1[摄像头] --> B1
-    A2[视频文件] --> B1
-    A3[RTSP流] --> B1
+    A1[Camera] --> B1
+    A2[Video File] --> B1
+    A3[RTSP Stream] --> B1
 
-    B1[YOLO Pose 模型] --> B2[关键点提取]
-    B2 --> B3[置信度过滤]
+    B1[YOLO Pose Model] --> B2[Keypoint Extraction]
+    B2 --> B3[Confidence Filter]
 
-    B3 --> C1[ByteTrack 追踪器]
-    C1 --> C2[关键点平滑]
-    C2 --> C3[轨迹管理]
+    B3 --> C1[ByteTrack Tracker]
+    C1 --> C2[Keypoint Smoothing]
+    C2 --> C3[Track Management]
 
-    C3 --> D1[滑窗缓冲]
-    D1 --> D2[特征提取]
-    D2 --> D3[动作分类器]
+    C3 --> D1[Sliding Window]
+    D1 --> D2[Feature Extraction]
+    D2 --> D3[Action Classifier]
 
-    D3 --> E1[统计聚合]
-    E1 --> E2[次数统计]
-    E2 --> E3[时长计算]
+    D3 --> E1[Statistics]
+    E1 --> E2[Repetition Count]
+    E2 --> E3[Duration Calc]
 
-    E3 --> F1[骨架叠加]
-    F1 --> F2[实时预览]
-    F2 --> F3[报告导出]
-
-    style A1 fill:#e1f5fe
-    style A2 fill:#e1f5fe
-    style A3 fill:#e1f5fe
-    style B1 fill:#fff3e0
-    style B2 fill:#fff3e0
-    style B3 fill:#fff3e0
-    style C1 fill:#f3e5f5
-    style C2 fill:#f3e5f5
-    style C3 fill:#f3e5f5
-    style D1 fill:#e8f5e9
-    style D2 fill:#e8f5e9
-    style D3 fill:#e8f5e9
-    style E1 fill:#fce4ec
-    style E2 fill:#fce4ec
-    style E3 fill:#fce4ec
-    style F1 fill:#e0f2f1
-    style F2 fill:#e0f2f1
-    style F3 fill:#e0f2f1
+    E3 --> F1[Skeleton Overlay]
+    F1 --> F2[Real-time Preview]
+    F2 --> F3[Report Export]
 ```
 
 ### 视频处理流程
 
 ```mermaid
 flowchart LR
-    A[选择视频文件] --> B[格式验证]
-    B --> C{验证通过?}
-    C -->|是| D[读取视频帧]
-    C -->|否| E[返回错误]
-    D --> F[姿态检测]
-    F --> G[动作分类]
-    G --> H[绘制骨架]
-    H --> I[生成处理视频]
-    I --> J[显示统计]
-    J --> K[下载/导出]
-
-    style A fill:#e3f2fd
-    style D fill:#fff8e1
-    style F fill:#fff8e1
-    style G fill:#fff8e1
-    style H fill:#fff8e1
-    style I fill:#e8f5e9
-    style J fill:#e8f5e9
-    style K fill:#e8f5e9
+    A[Select Video] --> B[Validate Format]
+    B --> C{Valid?}
+    C -->|Yes| D[Read Frames]
+    C -->|No| E[Error]
+    D --> F[Pose Detection]
+    F --> G[Action Classification]
+    G --> H[Draw Skeleton]
+    H --> I[Generate Video]
+    I --> J[Show Stats]
+    J --> K[Download]
 ```
 
 ### 动作识别流程
 
 ```mermaid
 sequenceDiagram
-    participant V as 视频帧
-    participant D as 姿态检测器
-    participant T as 追踪器
-    participant W as 滑窗缓冲
-    participant C as 分类器
-    participant S as 统计器
+    participant V as VideoFrame
+    participant D as Detector
+    participant T as Tracker
+    participant W as WindowBuffer
+    participant C as Classifier
+    participant S as Stats
 
-    V->>D: 输入图像
-    D->>D: YOLO推理
-    D->>T: 关键点数据
-    T->>T: 关联匹配
-    T->>W: 平滑关键点
-    W->>W: 缓冲累积
+    V->>D: Input Image
+    D->>D: YOLO Inference
+    D->>T: Keypoints
+    T->>T: Association
+    T->>W: Smoothed Data
+    W->>W: Buffer
 
-    alt 窗口就绪
-        W->>C: 关键点序列
-        C->>C: 特征提取+分类
-        C->>S: 动作结果
-        S->>S: 更新统计
+    alt Window Ready
+        W->>C: Sequence
+        C->>C: Classify
+        C->>S: Result
+        S->>S: Update
     end
 ```
 
