@@ -1,0 +1,71 @@
+# Action labels configuration
+
+# Action categories
+actions:
+  - name: standing/walking
+    display_name: 站立/行走
+    color: "#4CAF50"
+    window_size: 32
+    description: 正常站立或行走状态
+
+  - name: running
+    display_name: 跑步
+    color: "#F44336"
+    window_size: 48
+    description: 跑步运动
+
+  - name: jumping
+    display_name: 跳跃
+    color: "#FF9800"
+    window_size: 24
+    description: 跳跃动作
+
+  - name: squatting
+    display_name: 深蹲
+    color: "#2196F3"
+    window_size: 64
+    description: 深蹲练习
+    countable: true
+    angle_threshold:
+      joint: knee
+      down: 100
+      up: 150
+
+  - name: lunging
+    display_name: 弓步
+    color: "#9C27B0"
+    window_size: 48
+    description: 弓步蹲
+    countable: true
+
+  - name: push-ups
+    display_name: 俯卧撑
+    color: "#00BCD4"
+    window_size: 64
+    description: 俯卧撑练习
+    countable: true
+    angle_threshold:
+      joint: elbow
+      down: 90
+      up: 160
+
+  - name: sit-ups
+    display_name: 仰卧起坐
+    color: "#FF5722"
+    window_size: 64
+    description: 仰卧起坐练习
+    countable: true
+    angle_threshold:
+      joint: hip
+      down: 90
+      up: 160
+
+  - name: arm_swinging
+    display_name: 挥臂
+    color: "#795548"
+    window_size: 32
+    description: 手臂挥动动作
+
+# Global settings
+classification_threshold: 0.6
+smoothing_window: 5

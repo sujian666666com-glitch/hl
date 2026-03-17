@@ -1,0 +1,36 @@
+# Pose dataset configuration for YOLO training
+# COCO-Pose format with 17 keypoints
+
+# Dataset path
+path: datasets/coco-pose
+train: images/train2017
+val: images/val2017
+
+# Classes
+names:
+  0: person
+
+# Keypoint configuration
+kpt_shape: [17, 3]  # 17 keypoints, 3 values (x, y, visibility)
+
+# Keypoint names (for reference)
+# 0: nose
+# 1: left_eye
+# 2: right_eye
+# 3: left_ear
+# 4: right_ear
+# 5: left_shoulder
+# 6: right_shoulder
+# 7: left_elbow
+# 8: right_elbow
+# 9: left_wrist
+# 10: right_wrist
+# 11: left_hip
+# 12: right_hip
+# 13: left_knee
+# 14: right_knee
+# 15: left_ankle
+# 16: right_ankle
+
+# Flip indices for augmentation (left-right pairs)
+flip_idx: [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15]

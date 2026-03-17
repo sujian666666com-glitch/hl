@@ -1,0 +1,59 @@
+# Training configuration for YOLO Pose model
+
+# Model settings
+model: yolo11n-pose.pt  # Pretrained model (n=nano, s=small, m=medium)
+data: configs/pose_dataset.yaml  # Dataset config
+
+# Training parameters
+epochs: 100
+patience: 50  # Early stopping patience
+batch: 16
+imgsz: 640  # Input image size
+
+# Optimizer
+optimizer: auto
+lr0: 0.001  # Initial learning rate
+lrf: 0.01  # Final learning rate (lr0 * lrf)
+momentum: 0.937
+weight_decay: 0.0005
+
+# Data augmentation
+hsv_h: 0.015  # HSV-Hue augmentation
+hsv_s: 0.7    # HSV-Saturation augmentation
+hsv_v: 0.4    # HSV-Value augmentation
+degrees: 0.0  # Rotation (+/- deg)
+translate: 0.1  # Translation (+/- fraction)
+scale: 0.5   # Scale (+/- gain)
+shear: 0.0   # Shear (+/- deg)
+perspective: 0.0  # Perspective (+/- fraction)
+flipud: 0.0  # Flip up-down probability
+fliplr: 0.5  # Flip left-right probability
+mosaic: 1.0  # Mosaic augmentation probability
+mixup: 0.1   # Mixup augmentation probability
+copy_paste: 0.0  # Copy-paste augmentation
+
+# Loss weights (for pose training)
+box: 7.5   # Box loss gain
+cls: 0.5   # Class loss gain
+dfl: 1.5   # DFL loss gain
+pose: 12.0 # Pose loss gain
+kobj: 2.0  # Keypoint obj loss gain
+
+# Transfer learning
+freeze: 0  # Freeze backbone layers (0 = none, 10 = freeze first 10)
+
+# Hardware
+device: 0  # CUDA device (0 or cpu)
+workers: 8
+amp: true  # Automatic Mixed Precision
+
+# Output
+project: runs/pose
+name: train
+exist_ok: false
+save: true
+save_period: -1  # Save every N epochs (-1 = disabled)
+
+# Validation
+val: true
+plots: true

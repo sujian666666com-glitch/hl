@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(openspec list:*)",
+      "Bash(openspec validate:*)",
+      "Bash(openspec show:*)",
+      "Bash(pip install:*)",
+      "Bash(pip list:*)",
+      "Bash(unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY)",
+      "Read(//c/Users/86191/.pip/**)",
+      "Read(//c/Users/86191/.config/pip/**)",
+      "Bash(echo:*)",
+      "Bash(mkdir -p ~/.pip)",
+      "Bash(~/.pip/pip.conf)",
+      "Bash(conda --version)",
+      "Bash(python -m pytest tests/test_video_upload.py -v)",
+      "Bash(python -c \"from src.app.video_processor import VideoProcessor, ALLOWED_EXTENSIONS; print\\(''Video processor module OK''\\); print\\(f''Allowed extensions: {ALLOWED_EXTENSIONS}''\\)\")",
+      "Bash(python -c \"from app.video_processor import VideoProcessor, ALLOWED_EXTENSIONS; print\\(''Video processor module OK''\\); print\\(f''Allowed extensions: {ALLOWED_EXTENSIONS}''\\)\")",
+      "Bash(python -c \"from app.schemas import VideoUploadResponse, VideoProcessingStatus, VideoDetectionResults; print\\(''Schemas OK''\\)\")",
+      "Bash(openspec archive:*)",
+      "Bash(python demo_with_upload.py)"
+    ]
+  }
+}
