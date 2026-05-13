@@ -12,7 +12,9 @@ import threading
 import cv2
 import numpy as np
 
+from config import get_config
 from logging_config import get_logger
+from vision.pose_infer import PoseDetector, PoseResult
 
 logger = get_logger(__name__)
 
@@ -57,6 +59,8 @@ class VideoProcessor:
         self.videos: Dict[str, VideoProcessingState] = {}
         self._lock = threading.Lock()
         self._processing_threads: Dict[str, threading.Thread] = {}
+        self._detector: Optional[PoseDetector] = None
+        self._detector_lock = threading.Lock()
 
     def validate_file(self, filename: str, file_size: int) -> tuple[bool, str]:
         """Validate uploaded file.
@@ -153,8 +157,9 @@ class VideoProcessor:
                 if not ret:
                     break
 
-                # Process frame (mock detection for now)
+                # Process frame with the real YOLO Pose detector.
                 result = self._process_frame(frame, frame_idx)
+                timestamp = frame_idx / state.fps
 
                 # Update state
                 state.processed_frames = frame_idx + 1
@@ -168,9 +173,18 @@ class VideoProcessor:
                 state.frames_results.append(
                     {
                         "frame_number": frame_idx,
-                        "timestamp": frame_idx / state.fps,
+                        "timestamp": timestamp,
                         "detections": result.get("detections", []),
-                        "actions": [{"action": action, "confidence": result.get("confidence", 0.85)}],
+                        "actions": [
+                            {
+                                "timestamp": timestamp,
+                                "track_id": det.get("track_id", 0),
+                                "action": action,
+                                "confidence": result.get("confidence", 0.0),
+                                "is_start": True,
+                            }
+                            for det in result.get("detections", [])
+                        ],
                     }
                 )
 
@@ -196,82 +210,55 @@ class VideoProcessor:
     def _process_frame(self, frame: np.ndarray, frame_idx: int) -> Dict:
         """Process a single frame for pose detection.
 
-        This is a mock implementation. In production, this would use
-        the actual pose detector and action classifier.
+        Action classification is intentionally conservative until a trained
+        temporal classifier is wired in; this method only reports pose status.
         """
-        h, w = frame.shape[:2]
-        center_x, center_y = w // 2, h // 2
-
-        # Generate mock keypoints (17 COCO keypoints)
-        keypoints = self._generate_mock_keypoints(frame.shape, frame_idx)
-
-        # Mock action classification
-        actions = [
-            "standing/walking",
-            "running",
-            "jumping",
-            "squatting",
-            "lunging",
-            "push-ups",
-            "sit-ups",
-            "arm_swinging",
+        pose_results = self._get_detector().infer(frame)
+        detections = [
+            self._pose_to_detection(pose, track_id=i + 1)
+            for i, pose in enumerate(pose_results)
         ]
-        action_idx = (frame_idx // 60) % len(actions)
-        action = actions[action_idx]
-        confidence = 0.75 + 0.2 * np.random.random()
+
+        if not detections:
+            return {
+                "action": "none",
+                "confidence": 0.0,
+                "detections": [],
+            }
+
+        confidence = float(np.mean([pose.confidence for pose in pose_results]))
 
         return {
-            "action": action,
+            "action": "pose_detected/采集中",
             "confidence": confidence,
-            "detections": [
-                {
-                    "track_id": 1,
-                    "bbox": [
-                        float(keypoints[:, 0].min() - 20),
-                        float(keypoints[:, 1].min() - 20),
-                        float(keypoints[:, 0].max() + 20),
-                        float(keypoints[:, 1].max() + 20),
-                    ],
-                    "confidence": confidence,
-                    "keypoints": [
-                        {"x": float(kp[0]), "y": float(kp[1]), "confidence": float(kp[2])}
-                        for kp in keypoints
-                    ],
-                }
-            ],
+            "detections": detections,
         }
 
-    def _generate_mock_keypoints(
-        self, frame_shape: tuple, frame_idx: int
-    ) -> np.ndarray:
-        """Generate mock keypoints for demo."""
-        h, w = frame_shape[:2]
-        center_x, center_y = w // 2, h // 2
+    def _get_detector(self) -> PoseDetector:
+        """Lazily load the shared YOLO Pose detector for video processing."""
+        if self._detector is not None:
+            return self._detector
 
-        breath_offset = 3 * np.sin(frame_idx * 0.05)
-        arm_offset = 5 * np.sin(frame_idx * 0.08)
+        with self._detector_lock:
+            if self._detector is not None:
+                return self._detector
 
-        keypoints = [
-            [center_x, int(h * 0.15) + breath_offset, 0.9],
-            [center_x - 15, int(h * 0.12), 0.85],
-            [center_x + 15, int(h * 0.12), 0.85],
-            [center_x - 25, int(h * 0.15), 0.7],
-            [center_x + 25, int(h * 0.15), 0.7],
-            [center_x - 50, int(h * 0.3) + breath_offset, 0.9],
-            [center_x + 50, int(h * 0.3) + breath_offset, 0.9],
-            [center_x - 70, int(h * 0.45) + arm_offset, 0.85],
-            [center_x + 70, int(h * 0.45) - arm_offset, 0.85],
-            [center_x - 80, int(h * 0.55) + arm_offset * 1.5, 0.8],
-            [center_x + 80, int(h * 0.55) - arm_offset * 1.5, 0.8],
-            [center_x - 30, int(h * 0.55) + breath_offset, 0.9],
-            [center_x + 30, int(h * 0.55) + breath_offset, 0.9],
-            [center_x - 35, int(h * 0.75), 0.85],
-            [center_x + 35, int(h * 0.75), 0.85],
-            [center_x - 35, int(h * 0.95), 0.8],
-            [center_x + 35, int(h * 0.95), 0.8],
-        ]
+            config = get_config()
+            config.pose.model_path = str(Path(__file__).resolve().parents[1] / "yolo11n-pose.pt")
+            self._detector = PoseDetector(config.pose)
+            return self._detector
 
-        return np.array(keypoints)
+    def _pose_to_detection(self, pose: PoseResult, track_id: int) -> Dict:
+        """Convert a PoseResult to API/export friendly dictionaries."""
+        return {
+            "track_id": track_id,
+            "bbox": [float(v) for v in pose.bbox],
+            "confidence": float(pose.confidence),
+            "keypoints": [
+                {"x": float(kp.x), "y": float(kp.y), "confidence": float(kp.confidence)}
+                for kp in pose.keypoints
+            ],
+        }
 
     def cleanup_video(self, video_id: str) -> bool:
         """Remove video and its results."""

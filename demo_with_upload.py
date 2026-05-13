@@ -63,22 +63,15 @@ SKELETON_COLORS = [
     (255, 165, 0), (255, 165, 0),  # 右腿-蓝色
 ]
 
-# 动作类别
+# 当前演示只做真实姿态检测，不伪造具体动作分类。
 ACTION_CLASSES = [
-    "standing/walking", "running", "jumping", "squatting",
-    "lunging", "push-ups", "sit-ups", "arm_swinging"
+    "pose_detected/采集中", "none"
 ]
 
-# 动作颜色
+# 状态颜色
 ACTION_COLORS = {
-    "standing/walking": "#4CAF50",
-    "running": "#F44336",
-    "jumping": "#FF9800",
-    "squatting": "#2196F3",
-    "lunging": "#9C27B0",
-    "push-ups": "#00BCD4",
-    "sit-ups": "#FF5722",
-    "arm_swinging": "#795548"
+    "pose_detected/采集中": "#4CAF50",
+    "none": "#9E9E9E",
 }
 
 # 全局状态
@@ -159,74 +152,7 @@ def classify_camera_action(pose_results):
     if not pose_results:
         return "none", 0.0
     avg_confidence = float(np.mean([pose.confidence for pose in pose_results]))
-    return "采集中/standing/walking", avg_confidence
-
-
-def generate_mock_keypoints(frame_shape, frame_idx=0):
-    """生成模拟的关键点数据（带轻微动画）"""
-    h, w = frame_shape[:2]
-    center_x, center_y = w // 2, h // 2
-
-    # 添加轻微的呼吸动画
-    breath_offset = 3 * np.sin(frame_idx * 0.05)
-    arm_offset = 5 * np.sin(frame_idx * 0.08)
-
-    keypoints = []
-    # 头部
-    keypoints.append([center_x, int(h * 0.15) + breath_offset, 0.9])
-    keypoints.append([center_x - 15, int(h * 0.12), 0.85])
-    keypoints.append([center_x + 15, int(h * 0.12), 0.85])
-    keypoints.append([center_x - 25, int(h * 0.15), 0.7])
-    keypoints.append([center_x + 25, int(h * 0.15), 0.7])
-    # 肩膀
-    keypoints.append([center_x - 50, int(h * 0.3) + breath_offset, 0.9])
-    keypoints.append([center_x + 50, int(h * 0.3) + breath_offset, 0.9])
-    # 肘部
-    keypoints.append([center_x - 70, int(h * 0.45) + arm_offset, 0.85])
-    keypoints.append([center_x + 70, int(h * 0.45) - arm_offset, 0.85])
-    # 手腕
-    keypoints.append([center_x - 80, int(h * 0.55) + arm_offset * 1.5, 0.8])
-    keypoints.append([center_x + 80, int(h * 0.55) - arm_offset * 1.5, 0.8])
-    # 臀部
-    keypoints.append([center_x - 30, int(h * 0.55) + breath_offset, 0.9])
-    keypoints.append([center_x + 30, int(h * 0.55) + breath_offset, 0.9])
-    # 膝盖
-    keypoints.append([center_x - 35, int(h * 0.75), 0.85])
-    keypoints.append([center_x + 35, int(h * 0.75), 0.85])
-    # 脚踝
-    keypoints.append([center_x - 35, int(h * 0.95), 0.8])
-    keypoints.append([center_x + 35, int(h * 0.95), 0.8])
-
-    return np.array(keypoints)
-
-
-def draw_skeleton(frame, keypoints, color=(0, 255, 0)):
-    """绘制骨架"""
-    # 绘制连接线
-    for idx, (i, j) in enumerate(SKELETON):
-        if keypoints[i][2] > 0.3 and keypoints[j][2] > 0.3:
-            line_color = SKELETON_COLORS[idx] if idx < len(SKELETON_COLORS) else color
-            cv2.line(frame,
-                    (int(keypoints[i][0]), int(keypoints[i][1])),
-                    (int(keypoints[j][0]), int(keypoints[j][1])),
-                    line_color, 3)
-
-    # 绘制关键点
-    for idx, kp in enumerate(keypoints):
-        if kp[2] > 0.3:
-            cv2.circle(frame, (int(kp[0]), int(kp[1])), 5, (0, 0, 255), -1)
-            cv2.circle(frame, (int(kp[0]), int(kp[1])), 7, (255, 255, 255), 1)
-
-    return frame
-
-
-def mock_action_classify(keypoints, frame_idx=0):
-    """模拟动作分类"""
-    # 根据帧索引模拟不同动作
-    cycle = (frame_idx // 60) % len(ACTION_CLASSES)
-    action = ACTION_CLASSES[cycle]
-    confidence = 0.75 + 0.2 * np.random.random()
-    return action, confidence
+    return "pose_detected/采集中", avg_confidence
 
 
 def process_video_to_file(input_path, output_path):
@@ -266,22 +192,38 @@ def process_video_to_file(input_path, output_path):
         processing_stats['is_processing'] = False
         return False, "Cannot create processed video writer"
 
+    try:
+        detector = get_camera_detector()
+    except Exception as exc:
+        cap.release()
+        out.release()
+        processing_stats['is_processing'] = False
+        if os.path.exists(temp_output_path):
+            os.unlink(temp_output_path)
+        return False, str(exc)
+
     frame_idx = 0
     action_counts = {action: 0 for action in ACTION_CLASSES}
+
+    from vision.overlay import PoseOverlay
+    overlay_drawer = PoseOverlay()
 
     while True:
         ret, frame = cap.read()
         if not ret:
             break
 
-        # 生成模拟关键点
-        keypoints = generate_mock_keypoints(frame.shape, frame_idx)
-
-        # 绘制骨架
-        frame = draw_skeleton(frame, keypoints)
-
-        # 模拟动作分类
-        action, confidence = mock_action_classify(keypoints, frame_idx)
+        pose_results = detector.infer(frame)
+        action, confidence = classify_camera_action(pose_results)
+        if pose_results:
+            frame = overlay_drawer.draw(
+                frame,
+                pose_results,
+                [(action, confidence) for _ in pose_results],
+            )
+        else:
+            cv2.putText(frame, "No person detected", (20, 135),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 200, 255), 2)
 
         # 更新统计
         action_counts[action] = action_counts.get(action, 0) + 1
@@ -294,7 +236,7 @@ def process_video_to_file(input_path, output_path):
         cv2.addWeighted(overlay, 0.6, frame, 0.4, 0, frame)
 
         # 文字信息
-        cv2.putText(frame, f"Action: {action}", (20, 35),
+        cv2.putText(frame, f"Status: {action}", (20, 35),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
         cv2.putText(frame, f"Confidence: {confidence:.2f}", (20, 60),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
@@ -306,12 +248,6 @@ def process_video_to_file(input_path, output_path):
         bar_width = width - 40
         cv2.rectangle(frame, (20, height - 40), (20 + int(bar_width * progress), height - 25), (0, 255, 0), -1)
         cv2.rectangle(frame, (20, height - 40), (20 + bar_width, height - 25), (255, 255, 255), 1)
-
-        # 绘制边界框
-        bbox = [keypoints[:, 0].min() - 20, keypoints[:, 1].min() - 20,
-                keypoints[:, 0].max() + 20, keypoints[:, 1].max() + 20]
-        cv2.rectangle(frame, (int(bbox[0]), int(bbox[1])), (int(bbox[2]), int(bbox[3])),
-                      (0, 255, 0), 2)
 
         out.write(frame)
 

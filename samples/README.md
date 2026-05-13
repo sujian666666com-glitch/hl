@@ -4,6 +4,8 @@
 
 ## 样本清单
 
+推荐默认验收样本：`samples/videos/squat_pixabay.mp4`。该样本在本机以 `yolo11n-pose.pt` 抽样 12 帧验证时，12 帧均检测到人体，平均 bbox 置信度约 0.85，平均有效关键点约 13.2 个，适合作为上传视频真实骨架叠加的主回归样本。
+
 | 本地文件 | 动作标签 | 来源 | 许可说明 | 时长 |
 | --- | --- | --- | --- | --- |
 | `samples/videos/running_jumping_pexels.mp4` | running / jumping | https://www.pexels.com/video/a-person-jogging-and-jumping-7297883/ | Pexels License，免费视频可下载使用，署名非必需 | 8 秒 |

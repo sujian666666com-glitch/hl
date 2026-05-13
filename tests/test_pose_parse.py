@@ -120,6 +120,51 @@ class TestPoseDetector:
         assert orig_shape == (480, 640)
         assert len(pad_info) == 3
 
+    def test_parse_pytorch_results_uses_xy_and_conf(self):
+        """Test Ultralytics xy/conf keypoints are preserved."""
+
+        class FakeTensor:
+            def __init__(self, value):
+                self.value = np.array(value)
+
+            def __getitem__(self, item):
+                return FakeTensor(self.value[item])
+
+            def cpu(self):
+                return self
+
+            def numpy(self):
+                return self.value
+
+        class FakeBoxes:
+            xyxy = FakeTensor([[10, 20, 110, 220]])
+            conf = FakeTensor([0.88])
+
+            def __len__(self):
+                return 1
+
+        class FakeKeypoints:
+            xy = FakeTensor([[[10 + i, 20 + i] for i in range(17)]])
+            conf = FakeTensor([[0.1 + i * 0.05 for i in range(17)]])
+
+            def __len__(self):
+                return 1
+
+        class FakeResult:
+            boxes = FakeBoxes()
+            keypoints = FakeKeypoints()
+
+        detector = PoseDetector.__new__(PoseDetector)
+        results = detector._parse_pytorch_results(FakeResult(), (480, 640), (1.0, 0, 0))
+
+        assert len(results) == 1
+        assert results[0].bbox == [10, 20, 110, 220]
+        assert results[0].confidence == pytest.approx(0.88)
+        assert results[0].keypoints[0].x == 10
+        assert results[0].keypoints[0].y == 20
+        assert results[0].keypoints[0].confidence == pytest.approx(0.1)
+        assert results[0].keypoints[16].confidence == pytest.approx(0.9)
+
 
 class TestSkeletonConnections:
     """Tests for skeleton connections."""

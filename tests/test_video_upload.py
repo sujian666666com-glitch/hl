@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import sys
 
+import numpy as np
+
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
@@ -15,6 +17,7 @@ from app.video_processor import (
     MAX_FILE_SIZE_MB,
     MAX_FILE_SIZE_BYTES,
 )
+from vision.pose_infer import Keypoint, PoseResult
 
 
 class TestVideoProcessor:
@@ -134,6 +137,50 @@ class TestVideoProcessor:
             assert not filepath.exists()
         finally:
             filepath.unlink(missing_ok=True)
+
+    def test_process_frame_uses_real_pose_detector_result(self, processor):
+        """Test frame processing returns detector output instead of mock keypoints."""
+
+        class StubDetector:
+            def infer(self, frame):
+                return [
+                    PoseResult(
+                        bbox=[10, 20, 110, 220],
+                        confidence=0.9,
+                        keypoints=[
+                            Keypoint(x=float(i), y=float(i + 1), confidence=0.8)
+                            for i in range(17)
+                        ],
+                    )
+                ]
+
+        processor._detector = StubDetector()
+        result = processor._process_frame(np.zeros((240, 320, 3), dtype=np.uint8), 0)
+
+        assert result["action"] == "pose_detected/采集中"
+        assert result["confidence"] == pytest.approx(0.9)
+        assert len(result["detections"]) == 1
+        detection = result["detections"][0]
+        assert detection["track_id"] == 1
+        assert detection["bbox"] == [10.0, 20.0, 110.0, 220.0]
+        assert len(detection["keypoints"]) == 17
+        assert detection["keypoints"][0] == {"x": 0.0, "y": 1.0, "confidence": 0.8}
+
+    def test_process_frame_returns_empty_detection_when_no_person(self, processor):
+        """Test no-person frames do not produce a fake centered skeleton."""
+
+        class StubDetector:
+            def infer(self, frame):
+                return []
+
+        processor._detector = StubDetector()
+        result = processor._process_frame(np.zeros((240, 320, 3), dtype=np.uint8), 0)
+
+        assert result == {
+            "action": "none",
+            "confidence": 0.0,
+            "detections": [],
+        }
 
 
 class TestVideoProcessingState:

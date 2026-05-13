@@ -270,33 +270,29 @@ class PoseDetector:
         if result.keypoints is None or len(result.keypoints) == 0:
             return pose_results
 
-        scale, pad_h, pad_w = pad_info
         orig_h, orig_w = orig_shape
 
         boxes = result.boxes
         keypoints = result.keypoints
 
         for i in range(len(boxes)):
-            # Get bounding box (in original image coordinates)
-            box = boxes.xyxyn[i].cpu().numpy()  # Normalized [x1, y1, x2, y2]
+            # Ultralytics returns boxes/keypoints in original image pixel coordinates.
+            box = boxes.xyxy[i].cpu().numpy()
             conf = float(boxes.conf[i].cpu().numpy())
 
-            # Convert to pixel coordinates
-            x1 = int((box[0] * orig_w - pad_w) / scale)
-            y1 = int((box[1] * orig_h - pad_h) / scale)
-            x2 = int((box[2] * orig_w - pad_w) / scale)
-            y2 = int((box[3] * orig_h - pad_h) / scale)
+            x1, y1, x2, y2 = [int(v) for v in box]
 
-            # Get keypoints
-            kpts = keypoints.xyn[i].cpu().numpy()  # Normalized [17, 3]
+            kpt_xy = keypoints.xy[i].cpu().numpy()
+            if keypoints.conf is not None:
+                kpt_conf = keypoints.conf[i].cpu().numpy()
+            else:
+                kpt_conf = np.zeros(len(kpt_xy), dtype=float)
 
             keypoint_list = []
-            for j in range(len(kpts)):
-                # Convert to pixel coordinates
-                kx = (kpts[j, 0] * orig_w - pad_w) / scale if kpts[j, 0] > 0 else 0
-                ky = (kpts[j, 1] * orig_h - pad_h) / scale if kpts[j, 1] > 0 else 0
-                kconf = float(kpts[j, 2]) if len(kpts[j]) > 2 else 0.0
-
+            for j in range(len(kpt_xy)):
+                kx = float(kpt_xy[j, 0]) if kpt_xy[j, 0] > 0 else 0.0
+                ky = float(kpt_xy[j, 1]) if kpt_xy[j, 1] > 0 else 0.0
+                kconf = float(kpt_conf[j]) if j < len(kpt_conf) else 0.0
                 keypoint_list.append(Keypoint(x=float(kx), y=float(ky), confidence=kconf))
 
             pose_results.append(PoseResult(
