@@ -97,6 +97,12 @@ class MultiPersonTracker:
         """
         self.frame_count += 1
 
+        if not detections:
+            for track in self.tracks.values():
+                track.mark_missed()
+            self._remove_old_tracks()
+            return self._get_active_tracks()
+
         # Separate detections by confidence
         high_thresh = 0.5
         high_dets = [d for d in detections if d["confidence"] >= high_thresh]

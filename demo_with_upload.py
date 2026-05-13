@@ -8,13 +8,16 @@ from pathlib import Path
 import tempfile
 import time
 import json
+import base64
+import threading
 from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 import cv2
 import numpy as np
-from flask import Flask, Response, render_template_string, request, redirect, url_for, flash, send_file
+from flask import Flask, render_template_string, request, redirect, url_for, flash, send_file, jsonify
 from werkzeug.utils import secure_filename
 
 # 创建 Flask 应用
@@ -90,10 +93,72 @@ processing_stats = {
     'fps': 25.0,
     'duration': 0.0
 }
+camera_detector = None
+camera_detector_error = None
+camera_detector_lock = threading.Lock()
+camera_stats = {
+    'frames': 0,
+    'person_count': 0,
+    'action_counts': {action: 0 for action in ACTION_CLASSES},
+    'current_action': 'waiting',
+    'last_latency_ms': 0.0
+}
 
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def get_camera_detector():
+    """懒加载真实 YOLO Pose 检测器，避免页面启动时阻塞。"""
+    global camera_detector, camera_detector_error
+
+    if camera_detector is not None:
+        return camera_detector
+    if camera_detector_error:
+        raise RuntimeError(camera_detector_error)
+
+    with camera_detector_lock:
+        if camera_detector is not None:
+            return camera_detector
+
+        try:
+            from config import get_config
+            from vision.pose_infer import PoseDetector
+
+            config = get_config()
+            model_path = Path(__file__).parent / "src" / "yolo11n-pose.pt"
+            config.pose.model_path = str(model_path)
+            camera_detector = PoseDetector(config.pose)
+            return camera_detector
+        except Exception as exc:
+            camera_detector_error = f"摄像头检测模型加载失败: {exc}"
+            raise RuntimeError(camera_detector_error) from exc
+
+
+def pose_result_to_dict(pose):
+    """将 PoseResult 转成前端可消费的 JSON 数据。"""
+    return {
+        "bbox": [float(v) for v in pose.bbox],
+        "confidence": float(pose.confidence),
+        "keypoints": [
+            {
+                "name": KEYPOINT_NAMES[idx] if idx < len(KEYPOINT_NAMES) else f"keypoint_{idx}",
+                "x": float(kp.x),
+                "y": float(kp.y),
+                "confidence": float(kp.confidence),
+            }
+            for idx, kp in enumerate(pose.keypoints)
+        ],
+    }
+
+
+def classify_camera_action(pose_results):
+    """摄像头单帧模式的动作状态；序列不足时返回明确采集状态。"""
+    if not pose_results:
+        return "none", 0.0
+    avg_confidence = float(np.mean([pose.confidence for pose in pose_results]))
+    return "采集中/standing/walking", avg_confidence
 
 
 def generate_mock_keypoints(frame_shape, frame_idx=0):
@@ -496,9 +561,98 @@ HTML_TEMPLATE = """
         .flash-error { background: rgba(244, 67, 54, 0.2); border: 1px solid #f44336; }
         .flash-info { background: rgba(33, 150, 243, 0.2); border: 1px solid #2196F3; }
 
+        .mode-tabs {
+            display: inline-flex;
+            gap: 8px;
+            padding: 6px;
+            margin-bottom: 20px;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+        }
+        .mode-tab {
+            padding: 10px 18px;
+            border: 0;
+            border-radius: 7px;
+            background: transparent;
+            color: #b9c3d4;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .mode-tab.active {
+            background: #00d2ff;
+            color: #07111f;
+            font-weight: 700;
+        }
+        .mode-panel.hidden { display: none; }
+        .camera-section {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        .camera-layout {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 20px;
+        }
+        .camera-stage {
+            position: relative;
+            min-height: 420px;
+            background: #000;
+            border-radius: 12px;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #camera-video, #camera-overlay {
+            width: 100%;
+            max-height: 560px;
+            object-fit: contain;
+        }
+        #camera-video.hidden, #camera-overlay.hidden, #camera-canvas { display: none; }
+        .camera-empty {
+            color: #6d7788;
+            text-align: center;
+            padding: 80px 24px;
+        }
+        .camera-controls {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-top: 14px;
+        }
+        .camera-metrics {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+        }
+        .metric-card {
+            background: rgba(0, 0, 0, 0.24);
+            border-radius: 10px;
+            padding: 14px;
+        }
+        .metric-label { color: #8d99aa; font-size: 12px; }
+        .metric-value { color: #00d2ff; font-size: 22px; font-weight: 700; margin-top: 6px; }
+        .camera-status {
+            min-height: 42px;
+            margin-top: 14px;
+            padding: 12px;
+            border-radius: 10px;
+            background: rgba(0, 0, 0, 0.22);
+            color: #cbd5e1;
+        }
+        .camera-actions {
+            margin-top: 14px;
+            color: #cbd5e1;
+            line-height: 1.7;
+        }
+
         @media (max-width: 900px) {
             .main-content { grid-template-columns: 1fr; }
             .action-cards { grid-template-columns: repeat(4, 1fr); }
+            .camera-layout { grid-template-columns: 1fr; }
         }
     </style>
 </head>
@@ -517,8 +671,13 @@ HTML_TEMPLATE = """
             {% endif %}
         {% endwith %}
 
+        <div class="mode-tabs" role="tablist" aria-label="检测模式">
+            <button class="mode-tab active" type="button" data-mode="upload">上传视频</button>
+            <button class="mode-tab" type="button" data-mode="camera">摄像头实时检测</button>
+        </div>
+
         <!-- 上传区域 -->
-        <div class="upload-section">
+        <div id="upload-panel" class="mode-panel upload-section">
             <h3>📁 上传视频文件进行处理</h3>
             <p>支持格式: MP4, AVI, MOV, MKV, WEBM (最大 500MB)</p>
 
@@ -531,7 +690,51 @@ HTML_TEMPLATE = """
             </form>
         </div>
 
-        <div class="main-content">
+        <div id="camera-panel" class="mode-panel camera-section hidden">
+            <div class="camera-layout">
+                <div>
+                    <div class="camera-stage">
+                        <video id="camera-video" class="hidden" autoplay playsinline muted></video>
+                        <img id="camera-overlay" class="hidden" alt="摄像头检测叠加画面">
+                        <canvas id="camera-canvas"></canvas>
+                        <div id="camera-empty" class="camera-empty">
+                            <div style="font-size: 64px; margin-bottom: 12px;">📷</div>
+                            <p>点击开始后授权摄像头，系统会按帧返回 YOLO Pose 骨架检测结果</p>
+                        </div>
+                    </div>
+                    <div class="camera-controls">
+                        <button id="camera-start" type="button" class="btn btn-primary">开始检测</button>
+                        <button id="camera-stop" type="button" class="btn btn-danger" disabled>停止</button>
+                        <button id="camera-pause" type="button" class="btn btn-secondary" disabled>暂停画面</button>
+                    </div>
+                </div>
+                <div class="stats-panel">
+                    <h3>📊 摄像头检测</h3>
+                    <div class="camera-metrics">
+                        <div class="metric-card">
+                            <div class="metric-label">前端 FPS</div>
+                            <div id="camera-fps" class="metric-value">0.0</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-label">检测人数</div>
+                            <div id="camera-persons" class="metric-value">0</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-label">后端耗时</div>
+                            <div id="camera-latency" class="metric-value">0ms</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-label">检测帧数</div>
+                            <div id="camera-frames" class="metric-value">0</div>
+                        </div>
+                    </div>
+                    <div class="camera-status" id="camera-status">摄像头未启动</div>
+                    <div class="camera-actions" id="camera-actions">动作统计将在检测后显示</div>
+                </div>
+            </div>
+        </div>
+
+        <div id="upload-results" class="main-content">
             <!-- 视频预览区域 -->
             <div class="video-section">
                 <div class="video-header">
@@ -625,6 +828,169 @@ HTML_TEMPLATE = """
             </div>
         </div>
     </div>
+
+    <script>
+        const tabs = document.querySelectorAll('.mode-tab');
+        const uploadPanel = document.getElementById('upload-panel');
+        const uploadResults = document.getElementById('upload-results');
+        const cameraPanel = document.getElementById('camera-panel');
+        const cameraVideo = document.getElementById('camera-video');
+        const cameraOverlay = document.getElementById('camera-overlay');
+        const cameraCanvas = document.getElementById('camera-canvas');
+        const cameraEmpty = document.getElementById('camera-empty');
+        const startBtn = document.getElementById('camera-start');
+        const stopBtn = document.getElementById('camera-stop');
+        const pauseBtn = document.getElementById('camera-pause');
+        const statusEl = document.getElementById('camera-status');
+        const fpsEl = document.getElementById('camera-fps');
+        const personsEl = document.getElementById('camera-persons');
+        const latencyEl = document.getElementById('camera-latency');
+        const framesEl = document.getElementById('camera-frames');
+        const actionsEl = document.getElementById('camera-actions');
+
+        let cameraStream = null;
+        let cameraTimer = null;
+        let sendingFrame = false;
+        let paused = false;
+        let sentFrames = 0;
+        let fpsWindowStart = performance.now();
+
+        function setMode(mode) {
+            tabs.forEach(tab => tab.classList.toggle('active', tab.dataset.mode === mode));
+            uploadPanel.classList.toggle('hidden', mode !== 'upload');
+            uploadResults.classList.toggle('hidden', mode !== 'upload');
+            cameraPanel.classList.toggle('hidden', mode !== 'camera');
+        }
+
+        tabs.forEach(tab => {
+            tab.addEventListener('click', () => setMode(tab.dataset.mode));
+        });
+
+        function setCameraStatus(message, isError = false) {
+            statusEl.textContent = message;
+            statusEl.style.border = isError ? '1px solid #f44336' : '1px solid rgba(255,255,255,0.08)';
+            statusEl.style.color = isError ? '#ffb4b4' : '#cbd5e1';
+        }
+
+        async function startCamera() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                setCameraStatus('当前浏览器不支持摄像头 API', true);
+                return;
+            }
+
+            try {
+                cameraStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 960 }, height: { ideal: 540 }, facingMode: 'user' },
+                    audio: false
+                });
+                cameraVideo.srcObject = cameraStream;
+                await cameraVideo.play();
+
+                startBtn.disabled = true;
+                stopBtn.disabled = false;
+                pauseBtn.disabled = false;
+                paused = false;
+                pauseBtn.textContent = '暂停画面';
+                sentFrames = 0;
+                fpsWindowStart = performance.now();
+                cameraVideo.classList.remove('hidden');
+                cameraOverlay.classList.add('hidden');
+                cameraEmpty.style.display = 'none';
+                setCameraStatus('摄像头已启动，正在加载模型并检测...');
+
+                cameraTimer = window.setInterval(sendCameraFrame, 800);
+                sendCameraFrame();
+            } catch (error) {
+                setCameraStatus(`摄像头启动失败: ${error.message}`, true);
+                stopCamera();
+            }
+        }
+
+        function stopCamera() {
+            if (cameraTimer) {
+                window.clearInterval(cameraTimer);
+                cameraTimer = null;
+            }
+            if (cameraStream) {
+                cameraStream.getTracks().forEach(track => track.stop());
+                cameraStream = null;
+            }
+            cameraVideo.srcObject = null;
+            cameraVideo.classList.add('hidden');
+            cameraOverlay.classList.add('hidden');
+            cameraEmpty.style.display = 'block';
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            pauseBtn.disabled = true;
+            sendingFrame = false;
+            paused = false;
+            setCameraStatus('摄像头已停止');
+        }
+
+        function togglePause() {
+            paused = !paused;
+            pauseBtn.textContent = paused ? '继续检测' : '暂停画面';
+            setCameraStatus(paused ? '已暂停抽帧检测，摄像头仍保持打开' : '已恢复抽帧检测');
+        }
+
+        async function sendCameraFrame() {
+            if (!cameraStream || sendingFrame || paused || cameraVideo.readyState < 2) {
+                return;
+            }
+            sendingFrame = true;
+
+            try {
+                const width = cameraVideo.videoWidth || 640;
+                const height = cameraVideo.videoHeight || 360;
+                cameraCanvas.width = width;
+                cameraCanvas.height = height;
+                const ctx = cameraCanvas.getContext('2d');
+                ctx.drawImage(cameraVideo, 0, 0, width, height);
+
+                const blob = await new Promise(resolve => cameraCanvas.toBlob(resolve, 'image/jpeg', 0.82));
+                if (!blob) {
+                    throw new Error('摄像头帧编码失败');
+                }
+
+                const formData = new FormData();
+                formData.append('frame', blob, 'camera-frame.jpg');
+                const response = await fetch('/api/camera/frame', { method: 'POST', body: formData });
+                const data = await response.json();
+
+                if (!response.ok || !data.ok) {
+                    throw new Error(data.error || '检测接口返回异常');
+                }
+
+                sentFrames += 1;
+                const elapsed = (performance.now() - fpsWindowStart) / 1000;
+                const fps = elapsed > 0 ? sentFrames / elapsed : 0;
+
+                cameraOverlay.src = data.overlay_image;
+                cameraOverlay.classList.remove('hidden');
+                cameraVideo.classList.add('hidden');
+                fpsEl.textContent = fps.toFixed(1);
+                personsEl.textContent = data.person_count;
+                latencyEl.textContent = `${Math.round(data.latency_ms)}ms`;
+                framesEl.textContent = data.frame_count;
+
+                const actionRows = Object.entries(data.action_counts || {})
+                    .filter(([, count]) => count > 0)
+                    .map(([action, count]) => `<div>${action}: ${count}</div>`)
+                    .join('');
+                actionsEl.innerHTML = actionRows || '暂未识别到动作';
+                setCameraStatus(`当前动作: ${data.action}，置信度 ${Number(data.action_confidence || 0).toFixed(2)}`);
+            } catch (error) {
+                setCameraStatus(`检测失败: ${error.message}`, true);
+            } finally {
+                sendingFrame = false;
+            }
+        }
+
+        startBtn.addEventListener('click', startCamera);
+        stopBtn.addEventListener('click', stopCamera);
+        pauseBtn.addEventListener('click', togglePause);
+        window.addEventListener('beforeunload', stopCamera);
+    </script>
 
     {% if processing %}
     <script>
@@ -778,6 +1144,61 @@ def clear_video():
 
     flash('已清除视频')
     return redirect(url_for('index'))
+
+
+@app.route('/api/camera/frame', methods=['POST'])
+def detect_camera_frame():
+    """API: 接收浏览器摄像头 JPEG 帧并返回真实 YOLO Pose 检测结果。"""
+    started_at = time.time()
+
+    if 'frame' not in request.files:
+        return jsonify({"ok": False, "error": "缺少 frame 文件字段"}), 400
+
+    frame_file = request.files['frame']
+    frame_bytes = frame_file.read()
+    if not frame_bytes:
+        return jsonify({"ok": False, "error": "摄像头帧为空"}), 400
+
+    image_array = np.frombuffer(frame_bytes, dtype=np.uint8)
+    frame = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+    if frame is None:
+        return jsonify({"ok": False, "error": "无法解析摄像头 JPEG 帧"}), 400
+
+    try:
+        detector = get_camera_detector()
+        pose_results = detector.infer(frame)
+
+        action, action_confidence = classify_camera_action(pose_results)
+        action_labels = [(action, action_confidence) for _ in pose_results]
+
+        from vision.overlay import PoseOverlay
+        overlay = PoseOverlay()
+        overlay_frame = overlay.draw(frame, pose_results, action_labels)
+
+        latency_ms = (time.time() - started_at) * 1000
+        camera_stats['frames'] += 1
+        camera_stats['person_count'] = len(pose_results)
+        camera_stats['current_action'] = action
+        camera_stats['last_latency_ms'] = latency_ms
+        camera_stats['action_counts'][action] = camera_stats['action_counts'].get(action, 0) + 1
+
+        ok, encoded = cv2.imencode('.jpg', overlay_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        if not ok:
+            return jsonify({"ok": False, "error": "骨架叠加图编码失败"}), 500
+
+        return jsonify({
+            "ok": True,
+            "person_count": len(pose_results),
+            "detections": [pose_result_to_dict(pose) for pose in pose_results],
+            "action": action,
+            "action_confidence": action_confidence,
+            "latency_ms": latency_ms,
+            "frame_count": camera_stats['frames'],
+            "action_counts": camera_stats['action_counts'],
+            "overlay_image": "data:image/jpeg;base64," + base64.b64encode(encoded.tobytes()).decode("ascii"),
+        })
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
 
 
 @app.route('/api/stats')

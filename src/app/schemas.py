@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class KeypointSchema(BaseModel):
@@ -144,7 +144,7 @@ class VideoUploadResponse(BaseModel):
     video_id: str
     filename: str
     status: str = "uploaded"
-    message: str
+    message: str = ""
     file_size_bytes: int
 
 
@@ -160,6 +160,16 @@ class VideoProcessingStatus(BaseModel):
     error_message: Optional[str] = None
     started_at: Optional[float] = None
     completed_at: Optional[float] = None
+
+    @model_validator(mode="after")
+    def derive_percentage_complete(self):
+        """Derive progress percentage when callers only provide frame counts."""
+        if self.total_frames > 0 and self.processed_frames > 0 and self.percentage_complete == 0.0:
+            self.percentage_complete = min(
+                100.0,
+                (self.processed_frames / self.total_frames) * 100,
+            )
+        return self
 
 
 class FrameDetectionResult(BaseModel):
