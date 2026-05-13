@@ -10,6 +10,7 @@ import time
 import json
 import base64
 import threading
+import subprocess
 from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -251,9 +252,19 @@ def process_video_to_file(input_path, output_path):
     processing_stats['duration'] = total_frames / fps if fps > 0 else 0
     processing_stats['is_processing'] = True
 
-    # 创建视频写入器
-    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-    out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+    temp_output_path = f"{output_path}.raw.avi"
+    if os.path.exists(temp_output_path):
+        os.unlink(temp_output_path)
+    if os.path.exists(output_path):
+        os.unlink(output_path)
+
+    # 先写 MJPG/AVI，最后用 ffmpeg 封装为浏览器兼容的 H.264 MP4。
+    fourcc = cv2.VideoWriter_fourcc(*'MJPG')
+    out = cv2.VideoWriter(temp_output_path, fourcc, fps, (width, height))
+    if not out.isOpened():
+        cap.release()
+        processing_stats['is_processing'] = False
+        return False, "Cannot create processed video writer"
 
     frame_idx = 0
     action_counts = {action: 0 for action in ACTION_CLASSES}
@@ -312,6 +323,40 @@ def process_video_to_file(input_path, output_path):
 
     processing_stats['action_counts'] = action_counts
     processing_stats['is_processing'] = False
+
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                temp_output_path,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                "-an",
+                output_path,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+        if os.path.exists(output_path):
+            os.unlink(output_path)
+        message = getattr(exc, "stderr", "") or str(exc)
+        return False, f"Failed to encode browser-compatible MP4: {message}"
+    finally:
+        if os.path.exists(temp_output_path):
+            os.unlink(temp_output_path)
 
     return True, "Processing completed"
 

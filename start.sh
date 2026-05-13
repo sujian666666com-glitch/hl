@@ -13,6 +13,12 @@ if [[ ! -x "$PYTHON_BIN" ]]; then
   exit 1
 fi
 
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  echo "未找到 ffmpeg，处理后视频需要 ffmpeg 转为浏览器兼容的 H.264 MP4"
+  echo "macOS 可执行：brew install ffmpeg"
+  exit 1
+fi
+
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   if curl -fsS "http://127.0.0.1:$PORT/" >/dev/null 2>&1; then
     echo "服务已在运行: http://localhost:$PORT"
