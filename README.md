@@ -182,9 +182,12 @@ python -c "import cv2; import numpy; print('基础依赖安装成功!')"
 ```bash
 # 在项目根目录运行
 python demo_with_upload.py
+
+# 或使用一键启动脚本（默认 http://localhost:5001）
+./start.sh
 ```
 
-然后在浏览器打开 **http://localhost:5000**
+直接运行脚本时浏览器打开 **http://localhost:5000**；使用 `./start.sh` 时打开 **http://localhost:5001**。
 
 ```mermaid
 flowchart LR
