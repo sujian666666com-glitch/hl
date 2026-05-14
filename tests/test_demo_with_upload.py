@@ -39,3 +39,57 @@ def test_action_summary_counts_only_eight_action_classes():
     assert by_action["squatting"]["percentage"] == 75.0
     assert by_action["running"]["percentage"] == 25.0
     assert by_action["jumping"]["count"] == 0
+
+
+def test_overlay_action_names_are_ascii_safe():
+    """OpenCV overlay labels should not include Chinese fallback text."""
+    assert demo.get_action_overlay_name("collecting/采集中") == "collecting"
+    assert demo.get_action_overlay_name("arm_swinging") == "arm swinging"
+    assert "?" not in demo.get_action_overlay_name("collecting/采集中")
+
+
+def test_panel_current_action_falls_back_to_recognized_stats():
+    """The right panel should not stay at none when recognized stats exist."""
+    original_current = demo.processing_stats["current_action"]
+    original_counts = demo.processing_stats["action_counts"]
+    try:
+        counts = demo.create_action_counts()
+        counts["running"] = 2
+        counts["squatting"] = 5
+        demo.processing_stats["current_action"] = "none"
+        demo.processing_stats["action_counts"] = counts
+
+        assert demo.get_panel_current_action() == "squatting"
+    finally:
+        demo.processing_stats["current_action"] = original_current
+        demo.processing_stats["action_counts"] = original_counts
+
+
+def test_processed_metadata_restores_panel_state(tmp_path):
+    """Processed video metadata should restore right-panel state after restart."""
+    video_path = tmp_path / "processed_demo.mp4"
+    video_path.write_bytes(b"demo")
+
+    original_current = demo.processing_stats["current_action"]
+    original_counts = demo.processing_stats["action_counts"]
+    original_total = demo.processing_stats["total_frames"]
+    try:
+        counts = demo.create_action_counts()
+        counts["running"] = 4
+        demo.processing_stats["current_action"] = "running"
+        demo.processing_stats["action_counts"] = counts
+        demo.processing_stats["total_frames"] = 12
+        demo.save_processed_metadata(str(video_path))
+
+        demo.processing_stats["current_action"] = "none"
+        demo.processing_stats["action_counts"] = demo.create_action_counts()
+        demo.processing_stats["total_frames"] = 0
+
+        assert demo.load_processed_metadata(str(video_path)) is True
+        assert demo.processing_stats["current_action"] == "running"
+        assert demo.processing_stats["action_counts"]["running"] == 4
+        assert demo.processing_stats["total_frames"] == 12
+    finally:
+        demo.processing_stats["current_action"] = original_current
+        demo.processing_stats["action_counts"] = original_counts
+        demo.processing_stats["total_frames"] = original_total

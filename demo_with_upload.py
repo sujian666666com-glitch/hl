@@ -85,6 +85,21 @@ ACTION_DISPLAY_NAMES = {
     "collecting/采集中": "采集中",
     "none": "未检测到人体",
     "waiting": "等待检测",
+    "processed_video_ready": "已生成处理视频",
+}
+ACTION_OVERLAY_NAMES = {
+    "standing/walking": "standing/walking",
+    "running": "running",
+    "jumping": "jumping",
+    "squatting": "squatting",
+    "lunging": "lunging",
+    "push-ups": "push-ups",
+    "sit-ups": "sit-ups",
+    "arm_swinging": "arm swinging",
+    "collecting/采集中": "collecting",
+    "none": "none",
+    "waiting": "waiting",
+    "processed_video_ready": "processed video ready",
 }
 
 ACTION_COLORS = {
@@ -99,6 +114,7 @@ ACTION_COLORS = {
     "collecting/采集中": "#607D8B",
     "none": "#9E9E9E",
     "waiting": "#9E9E9E",
+    "processed_video_ready": "#00BCD4",
 }
 
 # 全局状态
@@ -184,6 +200,11 @@ def get_action_display_name(action):
     return ACTION_DISPLAY_NAMES.get(action, action)
 
 
+def get_action_overlay_name(action):
+    """获取 OpenCV 可安全绘制的英文动作名，避免中文被渲染成问号。"""
+    return ACTION_OVERLAY_NAMES.get(action, action)
+
+
 def build_action_summary(action_counts):
     """构建右侧动作统计摘要，只统计默认 8 类动作占比。"""
     total_recognized = sum(action_counts.get(action, 0) for action in ACTION_CLASSES)
@@ -201,9 +222,75 @@ def build_action_summary(action_counts):
     return summary
 
 
+def get_panel_current_action():
+    """获取右侧面板当前动作，服务重启后用已有统计里的最高频动作兜底。"""
+    current_action = processing_stats.get('current_action', 'none')
+    if current_action in ACTION_CLASSES or current_action == 'collecting/采集中':
+        return current_action
+
+    counts = processing_stats.get('action_counts', {})
+    recognized = {
+        action: counts.get(action, 0)
+        for action in ACTION_CLASSES
+        if counts.get(action, 0) > 0
+    }
+    if recognized:
+        return max(recognized, key=recognized.get)
+    if get_available_processed_video_path():
+        return "processed_video_ready"
+    return current_action
+
+
+def get_processed_metadata_path(video_path):
+    """获取处理后视频对应的统计元数据路径。"""
+    return f"{video_path}.json"
+
+
+def save_processed_metadata(video_path):
+    """保存处理结果统计，供服务重启后恢复右侧面板状态。"""
+    metadata = {
+        "current_action": processing_stats.get('current_action', 'none'),
+        "action_counts": processing_stats.get('action_counts', create_action_counts()),
+        "action_durations": processing_stats.get('action_durations', {}),
+        "total_frames": processing_stats.get('total_frames', 0),
+        "processed_frames": processing_stats.get('processed_frames', 0),
+        "fps": processing_stats.get('fps', 25.0),
+        "duration": processing_stats.get('duration', 0.0),
+    }
+    with open(get_processed_metadata_path(video_path), "w", encoding="utf-8") as f:
+        json.dump(metadata, f, ensure_ascii=False, indent=2)
+
+
+def load_processed_metadata(video_path):
+    """从处理结果元数据恢复右侧统计状态。"""
+    metadata_path = get_processed_metadata_path(video_path)
+    if not os.path.exists(metadata_path):
+        return False
+
+    try:
+        with open(metadata_path, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return False
+
+    counts = create_action_counts()
+    counts.update(metadata.get("action_counts", {}))
+    durations = {action: 0.0 for action in DISPLAY_ACTIONS}
+    durations.update(metadata.get("action_durations", {}))
+    processing_stats['current_action'] = metadata.get("current_action", "none")
+    processing_stats['action_counts'] = counts
+    processing_stats['action_durations'] = durations
+    processing_stats['total_frames'] = int(metadata.get("total_frames", 0))
+    processing_stats['processed_frames'] = int(metadata.get("processed_frames", 0))
+    processing_stats['fps'] = float(metadata.get("fps", 25.0))
+    processing_stats['duration'] = float(metadata.get("duration", 0.0))
+    return True
+
+
 def get_available_processed_video_path():
     """获取当前可播放的处理后视频，内存状态丢失时回退到最新文件。"""
     if processed_video_path and os.path.exists(processed_video_path):
+        load_processed_metadata(processed_video_path)
         return processed_video_path
 
     processed_dir = app.config['PROCESSED_FOLDER']
@@ -218,7 +305,9 @@ def get_available_processed_video_path():
 
     if not candidates:
         return None
-    return max(candidates, key=os.path.getmtime)
+    latest = max(candidates, key=os.path.getmtime)
+    load_processed_metadata(latest)
+    return latest
 
 
 def get_camera_detector():
@@ -357,10 +446,14 @@ def process_video_to_file(input_path, output_path):
             video_action_runtime,
         )
         if pose_results:
+            overlay_action_labels = [
+                (get_action_overlay_name(label_action), label_confidence)
+                for label_action, label_confidence in action_labels
+            ]
             frame = overlay_drawer.draw(
                 frame,
                 pose_results,
-                action_labels,
+                overlay_action_labels,
             )
         else:
             cv2.putText(frame, "No person detected", (20, 135),
@@ -378,7 +471,7 @@ def process_video_to_file(input_path, output_path):
         cv2.addWeighted(overlay, 0.6, frame, 0.4, 0, frame)
 
         # 文字信息
-        cv2.putText(frame, f"Status: {action}", (20, 35),
+        cv2.putText(frame, f"Status: {get_action_overlay_name(action)}", (20, 35),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
         cv2.putText(frame, f"Confidence: {confidence:.2f}", (20, 60),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
@@ -437,6 +530,7 @@ def process_video_to_file(input_path, output_path):
         if os.path.exists(temp_output_path):
             os.unlink(temp_output_path)
 
+    save_processed_metadata(output_path)
     return True, "Processing completed"
 
 
@@ -1142,6 +1236,7 @@ def index():
         mins = int(processing_stats['duration'] // 60)
         secs = int(processing_stats['duration'] % 60)
         duration_str = f"{mins}:{secs:02d}"
+    panel_current_action = get_panel_current_action()
 
     return render_template_string(HTML_TEMPLATE,
         video_name=os.path.basename(current_video_path) if current_video_path else None,
@@ -1150,8 +1245,8 @@ def index():
         processed_frames=processing_stats['processed_frames'],
         total_frames=processing_stats['total_frames'],
         progress_percent=progress_percent,
-        current_action=processing_stats['current_action'],
-        current_action_label=get_action_display_name(processing_stats['current_action']),
+        current_action=panel_current_action,
+        current_action_label=get_action_display_name(panel_current_action),
         video_fps=f"{processing_stats['fps']:.1f}",
         video_duration=duration_str,
         action_counts=processing_stats['action_counts'],
@@ -1263,6 +1358,8 @@ def clear_video():
         os.unlink(current_video_path)
     if processed_video_path and os.path.exists(processed_video_path):
         os.unlink(processed_video_path)
+    if processed_video_path and os.path.exists(get_processed_metadata_path(processed_video_path)):
+        os.unlink(get_processed_metadata_path(processed_video_path))
 
     current_video_path = None
     processed_video_path = None
@@ -1312,10 +1409,14 @@ def detect_camera_frame():
             15.0,
             camera_action_runtime,
         )
+        overlay_action_labels = [
+            (get_action_overlay_name(label_action), label_confidence)
+            for label_action, label_confidence in action_labels
+        ]
 
         from vision.overlay import PoseOverlay
         overlay = PoseOverlay()
-        overlay_frame = overlay.draw(frame, pose_results, action_labels)
+        overlay_frame = overlay.draw(frame, pose_results, overlay_action_labels)
 
         latency_ms = (time.time() - started_at) * 1000
         camera_stats['frames'] += 1
