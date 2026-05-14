@@ -21,6 +21,12 @@ import numpy as np
 from flask import Flask, render_template_string, request, redirect, url_for, flash, send_file, jsonify
 from werkzeug.utils import secure_filename
 
+from action.classifier import create_classifier
+from action.definitions import get_action_classes
+from action.features import FeatureExtractor
+from action.window import SlidingWindowBuffer
+from vision.tracker import KeypointSmoother
+
 # 创建 Flask 应用
 app = Flask(__name__)
 app.secret_key = 'pose_action_mvp_secret_key'
@@ -63,15 +69,36 @@ SKELETON_COLORS = [
     (255, 165, 0), (255, 165, 0),  # 右腿-蓝色
 ]
 
-# 当前演示只做真实姿态检测，不伪造具体动作分类。
-ACTION_CLASSES = [
-    "pose_detected/采集中", "none"
-]
+# 默认 8 类动作，另保留采集/无人状态用于运行提示。
+ACTION_CLASSES = get_action_classes()
+STATUS_ACTIONS = ["collecting/采集中", "none"]
+DISPLAY_ACTIONS = ACTION_CLASSES + STATUS_ACTIONS
+ACTION_DISPLAY_NAMES = {
+    "standing/walking": "站立/行走",
+    "running": "跑步",
+    "jumping": "跳跃",
+    "squatting": "深蹲",
+    "lunging": "弓步",
+    "push-ups": "俯卧撑",
+    "sit-ups": "仰卧起坐",
+    "arm_swinging": "挥臂",
+    "collecting/采集中": "采集中",
+    "none": "未检测到人体",
+    "waiting": "等待检测",
+}
 
-# 状态颜色
 ACTION_COLORS = {
-    "pose_detected/采集中": "#4CAF50",
+    "standing/walking": "#4CAF50",
+    "running": "#F44336",
+    "jumping": "#FF9800",
+    "squatting": "#2196F3",
+    "lunging": "#9C27B0",
+    "push-ups": "#00BCD4",
+    "sit-ups": "#FF5722",
+    "arm_swinging": "#795548",
+    "collecting/采集中": "#607D8B",
     "none": "#9E9E9E",
+    "waiting": "#9E9E9E",
 }
 
 # 全局状态
@@ -80,8 +107,8 @@ processed_video_path = None
 processing_stats = {
     'total_frames': 0,
     'processed_frames': 0,
-    'action_counts': {action: 0 for action in ACTION_CLASSES},
-    'action_durations': {action: 0.0 for action in ACTION_CLASSES},
+    'action_counts': {action: 0 for action in DISPLAY_ACTIONS},
+    'action_durations': {action: 0.0 for action in DISPLAY_ACTIONS},
     'is_processing': False,
     'current_action': 'none',
     'fps': 25.0,
@@ -93,14 +120,105 @@ camera_detector_lock = threading.Lock()
 camera_stats = {
     'frames': 0,
     'person_count': 0,
-    'action_counts': {action: 0 for action in ACTION_CLASSES},
+    'action_counts': {action: 0 for action in DISPLAY_ACTIONS},
     'current_action': 'waiting',
     'last_latency_ms': 0.0
 }
+video_action_runtime = None
+camera_action_runtime = None
+
+
+class ActionRecognitionRuntime:
+    """基于现有关键点窗口和规则分类器的轻量动作识别运行态。"""
+
+    def __init__(self, default_window_size=32):
+        self.feature_extractor = FeatureExtractor()
+        self.window_buffer = SlidingWindowBuffer(default_window_size=default_window_size)
+        self.smoother = KeypointSmoother()
+        self.classifier = create_classifier("rule")
+        self.last_actions = {}
+
+    def reset(self):
+        self.window_buffer.clear()
+        self.smoother.reset()
+        self.last_actions.clear()
+
+    def predict(self, track_id, pose, frame_shape, timestamp, fps):
+        keypoints = np.array(
+            [[kp.x, kp.y, kp.confidence] for kp in pose.keypoints],
+            dtype=np.float32,
+        )
+        smoothed_keypoints = self.smoother.smooth(track_id, keypoints)
+        is_ready, sequence = self.window_buffer.update(track_id, smoothed_keypoints, timestamp)
+
+        if not is_ready or sequence is None:
+            last_action = self.last_actions.get(track_id)
+            if last_action:
+                return last_action["action"], last_action["confidence"]
+            return "collecting/采集中", float(pose.confidence)
+
+        features = self.feature_extractor.extract_sequence_features(
+            sequence,
+            image_size=(frame_shape[1], frame_shape[0]),
+            fps=fps,
+        )
+        action, confidence = self.classifier.predict(features)
+        self.last_actions[track_id] = {
+            "action": action,
+            "confidence": float(confidence),
+        }
+        return action, float(confidence)
 
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def create_action_counts():
+    """创建包含 8 类动作和运行状态的计数字典，确保右侧卡片固定展示。"""
+    return {action: 0 for action in DISPLAY_ACTIONS}
+
+
+def get_action_display_name(action):
+    """获取动作中文显示名。"""
+    return ACTION_DISPLAY_NAMES.get(action, action)
+
+
+def build_action_summary(action_counts):
+    """构建右侧动作统计摘要，只统计默认 8 类动作占比。"""
+    total_recognized = sum(action_counts.get(action, 0) for action in ACTION_CLASSES)
+    summary = []
+    for action in ACTION_CLASSES:
+        count = action_counts.get(action, 0)
+        percentage = (count / total_recognized * 100) if total_recognized > 0 else 0.0
+        summary.append({
+            "action": action,
+            "label": get_action_display_name(action),
+            "count": count,
+            "percentage": percentage,
+            "color": ACTION_COLORS.get(action, "#808080"),
+        })
+    return summary
+
+
+def get_available_processed_video_path():
+    """获取当前可播放的处理后视频，内存状态丢失时回退到最新文件。"""
+    if processed_video_path and os.path.exists(processed_video_path):
+        return processed_video_path
+
+    processed_dir = app.config['PROCESSED_FOLDER']
+    try:
+        candidates = [
+            os.path.join(processed_dir, name)
+            for name in os.listdir(processed_dir)
+            if name.endswith('.mp4')
+        ]
+    except FileNotFoundError:
+        return None
+
+    if not candidates:
+        return None
+    return max(candidates, key=os.path.getmtime)
 
 
 def get_camera_detector():
@@ -147,17 +265,30 @@ def pose_result_to_dict(pose):
     }
 
 
-def classify_camera_action(pose_results):
-    """摄像头单帧模式的动作状态；序列不足时返回明确采集状态。"""
+def classify_pose_actions(pose_results, frame, frame_idx, fps, runtime):
+    """对当前帧每个人体姿态输出动作标签，窗口未就绪时返回采集状态。"""
     if not pose_results:
-        return "none", 0.0
-    avg_confidence = float(np.mean([pose.confidence for pose in pose_results]))
-    return "pose_detected/采集中", avg_confidence
+        return "none", 0.0, []
+
+    timestamp = frame_idx / fps if fps > 0 else float(frame_idx)
+    action_labels = []
+    for track_id, pose in enumerate(pose_results, start=1):
+        action, confidence = runtime.predict(
+            track_id=track_id,
+            pose=pose,
+            frame_shape=frame.shape,
+            timestamp=timestamp,
+            fps=fps,
+        )
+        action_labels.append((action, confidence))
+
+    primary_action, primary_confidence = action_labels[0]
+    return primary_action, primary_confidence, action_labels
 
 
 def process_video_to_file(input_path, output_path):
     """处理视频并保存到文件"""
-    global processing_stats
+    global processing_stats, video_action_runtime
 
     cap = cv2.VideoCapture(input_path)
     if not cap.isOpened():
@@ -172,11 +303,13 @@ def process_video_to_file(input_path, output_path):
     # 重置统计
     processing_stats['total_frames'] = total_frames
     processing_stats['processed_frames'] = 0
-    processing_stats['action_counts'] = {action: 0 for action in ACTION_CLASSES}
-    processing_stats['action_durations'] = {action: 0.0 for action in ACTION_CLASSES}
+    processing_stats['action_counts'] = create_action_counts()
+    processing_stats['action_durations'] = {action: 0.0 for action in DISPLAY_ACTIONS}
     processing_stats['fps'] = fps
     processing_stats['duration'] = total_frames / fps if fps > 0 else 0
     processing_stats['is_processing'] = True
+    processing_stats['current_action'] = 'collecting/采集中'
+    video_action_runtime = ActionRecognitionRuntime()
 
     temp_output_path = f"{output_path}.raw.avi"
     if os.path.exists(temp_output_path):
@@ -203,7 +336,9 @@ def process_video_to_file(input_path, output_path):
         return False, str(exc)
 
     frame_idx = 0
-    action_counts = {action: 0 for action in ACTION_CLASSES}
+    action_counts = create_action_counts()
+    action_durations = {action: 0.0 for action in DISPLAY_ACTIONS}
+    frame_duration = 1.0 / fps if fps > 0 else 0.0
 
     from vision.overlay import PoseOverlay
     overlay_drawer = PoseOverlay()
@@ -214,12 +349,18 @@ def process_video_to_file(input_path, output_path):
             break
 
         pose_results = detector.infer(frame)
-        action, confidence = classify_camera_action(pose_results)
+        action, confidence, action_labels = classify_pose_actions(
+            pose_results,
+            frame,
+            frame_idx,
+            fps,
+            video_action_runtime,
+        )
         if pose_results:
             frame = overlay_drawer.draw(
                 frame,
                 pose_results,
-                [(action, confidence) for _ in pose_results],
+                action_labels,
             )
         else:
             cv2.putText(frame, "No person detected", (20, 135),
@@ -227,6 +368,7 @@ def process_video_to_file(input_path, output_path):
 
         # 更新统计
         action_counts[action] = action_counts.get(action, 0) + 1
+        action_durations[action] = action_durations.get(action, 0.0) + frame_duration
         processing_stats['current_action'] = action
 
         # 绘制信息面板
@@ -258,6 +400,7 @@ def process_video_to_file(input_path, output_path):
     out.release()
 
     processing_stats['action_counts'] = action_counts
+    processing_stats['action_durations'] = action_durations
     processing_stats['is_processing'] = False
 
     try:
@@ -762,7 +905,8 @@ HTML_TEMPLATE = """
                 <!-- 当前检测 -->
                 <div class="current-action">
                     <div style="color: #888; font-size: 0.85em;">当前动作</div>
-                    <div class="action-name">{{ current_action }}</div>
+                    <div class="action-name">{{ current_action_label }}</div>
+                    <div class="confidence">{{ current_action }}</div>
                 </div>
 
                 <!-- 视频信息 -->
@@ -790,10 +934,11 @@ HTML_TEMPLATE = """
                 <!-- 动作统计 -->
                 <h3>🎯 动作统计</h3>
                 <div class="action-cards">
-                    {% for action, count in action_counts.items() %}
-                    <div class="action-card" style="border-color: {{ action_colors[action] }}">
-                        <div class="count">{{ count }}</div>
-                        <div class="label">{{ action }}</div>
+                    {% for item in action_summary %}
+                    <div class="action-card" style="border-color: {{ item.color }}">
+                        <div class="count">{{ item.count }}</div>
+                        <div class="label">{{ item.label }}</div>
+                        <div class="label">{{ item.percentage|round(1) }}%</div>
                     </div>
                     {% endfor %}
                 </div>
@@ -954,12 +1099,11 @@ HTML_TEMPLATE = """
                 latencyEl.textContent = `${Math.round(data.latency_ms)}ms`;
                 framesEl.textContent = data.frame_count;
 
-                const actionRows = Object.entries(data.action_counts || {})
-                    .filter(([, count]) => count > 0)
-                    .map(([action, count]) => `<div>${action}: ${count}</div>`)
+                const actionRows = (data.action_summary || [])
+                    .map((item) => `<div>${item.label}: ${item.count} (${Number(item.percentage || 0).toFixed(1)}%)</div>`)
                     .join('');
                 actionsEl.innerHTML = actionRows || '暂未识别到动作';
-                setCameraStatus(`当前动作: ${data.action}，置信度 ${Number(data.action_confidence || 0).toFixed(2)}`);
+                setCameraStatus(`当前动作: ${data.action_label || data.action}，置信度 ${Number(data.action_confidence || 0).toFixed(2)}`);
             } catch (error) {
                 setCameraStatus(`检测失败: ${error.message}`, true);
             } finally {
@@ -987,6 +1131,7 @@ HTML_TEMPLATE = """
 @app.route('/')
 def index():
     """主页"""
+    available_processed_video = get_available_processed_video_path()
     progress_percent = 0
     if processing_stats['total_frames'] > 0:
         progress_percent = (processing_stats['processed_frames'] / processing_stats['total_frames']) * 100
@@ -1000,16 +1145,18 @@ def index():
 
     return render_template_string(HTML_TEMPLATE,
         video_name=os.path.basename(current_video_path) if current_video_path else None,
-        processed_video=processed_video_path is not None,
+        processed_video=available_processed_video is not None,
         processing=processing_stats['is_processing'],
         processed_frames=processing_stats['processed_frames'],
         total_frames=processing_stats['total_frames'],
         progress_percent=progress_percent,
         current_action=processing_stats['current_action'],
+        current_action_label=get_action_display_name(processing_stats['current_action']),
         video_fps=f"{processing_stats['fps']:.1f}",
         video_duration=duration_str,
         action_counts=processing_stats['action_counts'],
-        action_colors=ACTION_COLORS
+        action_colors=ACTION_COLORS,
+        action_summary=build_action_summary(processing_stats['action_counts'])
     )
 
 
@@ -1047,6 +1194,7 @@ def upload_video():
         if success:
             flash(f'处理完成！共处理 {processing_stats["total_frames"]} 帧')
         else:
+            processed_video_path = None
             flash(f'处理失败: {message}', 'error')
 
         return redirect(url_for('index'))
@@ -1058,17 +1206,19 @@ def upload_video():
 @app.route('/processed_video')
 def serve_processed_video():
     """提供处理后的视频"""
-    if processed_video_path and os.path.exists(processed_video_path):
-        return send_file(processed_video_path, mimetype='video/mp4')
+    available_processed_video = get_available_processed_video_path()
+    if available_processed_video:
+        return send_file(available_processed_video, mimetype='video/mp4')
     return "No processed video", 404
 
 
 @app.route('/download')
 def download_video():
     """下载处理后的视频"""
-    if processed_video_path and os.path.exists(processed_video_path):
-        filename = os.path.basename(processed_video_path)
-        return send_file(processed_video_path, as_attachment=True, download_name=filename)
+    available_processed_video = get_available_processed_video_path()
+    if available_processed_video:
+        filename = os.path.basename(available_processed_video)
+        return send_file(available_processed_video, as_attachment=True, download_name=filename)
     flash('没有可下载的视频')
     return redirect(url_for('index'))
 
@@ -1106,7 +1256,7 @@ def export_results():
 @app.route('/clear')
 def clear_video():
     """清除当前视频"""
-    global current_video_path, processed_video_path
+    global current_video_path, processed_video_path, video_action_runtime
 
     # 删除文件
     if current_video_path and os.path.exists(current_video_path):
@@ -1120,8 +1270,11 @@ def clear_video():
     # 重置统计
     processing_stats['total_frames'] = 0
     processing_stats['processed_frames'] = 0
-    processing_stats['action_counts'] = {action: 0 for action in ACTION_CLASSES}
+    processing_stats['action_counts'] = create_action_counts()
+    processing_stats['action_durations'] = {action: 0.0 for action in DISPLAY_ACTIONS}
     processing_stats['is_processing'] = False
+    processing_stats['current_action'] = 'none'
+    video_action_runtime = None
 
     flash('已清除视频')
     return redirect(url_for('index'))
@@ -1130,6 +1283,7 @@ def clear_video():
 @app.route('/api/camera/frame', methods=['POST'])
 def detect_camera_frame():
     """API: 接收浏览器摄像头 JPEG 帧并返回真实 YOLO Pose 检测结果。"""
+    global camera_action_runtime
     started_at = time.time()
 
     if 'frame' not in request.files:
@@ -1148,9 +1302,16 @@ def detect_camera_frame():
     try:
         detector = get_camera_detector()
         pose_results = detector.infer(frame)
+        if camera_action_runtime is None:
+            camera_action_runtime = ActionRecognitionRuntime()
 
-        action, action_confidence = classify_camera_action(pose_results)
-        action_labels = [(action, action_confidence) for _ in pose_results]
+        action, action_confidence, action_labels = classify_pose_actions(
+            pose_results,
+            frame,
+            camera_stats['frames'],
+            15.0,
+            camera_action_runtime,
+        )
 
         from vision.overlay import PoseOverlay
         overlay = PoseOverlay()
@@ -1172,10 +1333,12 @@ def detect_camera_frame():
             "person_count": len(pose_results),
             "detections": [pose_result_to_dict(pose) for pose in pose_results],
             "action": action,
+            "action_label": get_action_display_name(action),
             "action_confidence": action_confidence,
             "latency_ms": latency_ms,
             "frame_count": camera_stats['frames'],
             "action_counts": camera_stats['action_counts'],
+            "action_summary": build_action_summary(camera_stats['action_counts']),
             "overlay_image": "data:image/jpeg;base64," + base64.b64encode(encoded.tobytes()).decode("ascii"),
         })
     except Exception as exc:
@@ -1189,7 +1352,9 @@ def api_stats():
         "total_frames": processing_stats['total_frames'],
         "processed_frames": processing_stats['processed_frames'],
         "action_counts": processing_stats['action_counts'],
+        "action_summary": build_action_summary(processing_stats['action_counts']),
         "current_action": processing_stats['current_action'],
+        "current_action_label": get_action_display_name(processing_stats['current_action']),
         "is_processing": processing_stats['is_processing']
     }
 
