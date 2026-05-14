@@ -8,8 +8,9 @@
 - 增加浏览器摄像头采集与后端单帧检测接口，按帧返回骨架叠加图、人数、关键点、动作状态和耗时。
 - 后端复用已有 YOLO Pose 与骨架绘制能力，首次检测时懒加载模型，加载失败时返回明确错误。
 - 新增本地测试样本目录与样本来源说明，支撑上传检测回归。
+- 补齐正式上传视频后台处理链路的 8 类动作识别输出，窗口就绪后返回默认动作类别、置信度和统计。
 
 ## Impact
 - Affected specs: `video-upload`
-- Affected code: `demo_with_upload.py`, `src/app/schemas.py`, `src/vision/pose_infer.py`, `src/vision/tracker.py`
+- Affected code: `demo_with_upload.py`, `src/app/schemas.py`, `src/app/video_processor.py`, `src/action/classifier.py`, `src/vision/pose_infer.py`, `src/vision/tracker.py`
 - Affected assets/docs: `samples/`

@@ -17,7 +17,18 @@ from app.video_processor import (
     MAX_FILE_SIZE_MB,
     MAX_FILE_SIZE_BYTES,
 )
+from action.classifier import ActionClassifier
 from vision.pose_infer import Keypoint, PoseResult
+
+
+class StubActionClassifier(ActionClassifier):
+    """Deterministic classifier for video processing tests."""
+
+    def predict(self, features):
+        return "squatting", 0.85
+
+    def predict_proba(self, features):
+        return {"squatting": 1.0}
 
 
 class TestVideoProcessor:
@@ -157,14 +168,56 @@ class TestVideoProcessor:
         processor._detector = StubDetector()
         result = processor._process_frame(np.zeros((240, 320, 3), dtype=np.uint8), 0)
 
-        assert result["action"] == "pose_detected/采集中"
-        assert result["confidence"] == pytest.approx(0.9)
+        assert result["action"] == "collecting/采集中"
+        assert result["confidence"] == pytest.approx(0.0)
         assert len(result["detections"]) == 1
         detection = result["detections"][0]
         assert detection["track_id"] == 1
+        assert detection["timestamp"] == 0.0
         assert detection["bbox"] == [10.0, 20.0, 110.0, 220.0]
         assert len(detection["keypoints"]) == 17
         assert detection["keypoints"][0] == {"x": 0.0, "y": 1.0, "confidence": 0.8}
+        assert result["actions"] == [
+            {
+                "timestamp": 0.0,
+                "track_id": 1,
+                "action": "collecting/采集中",
+                "confidence": 0.0,
+                "is_start": True,
+            }
+        ]
+
+    def test_process_frame_outputs_action_after_window_ready(self, processor):
+        """Test video processing emits a configured action after enough frames."""
+
+        class StubDetector:
+            def infer(self, frame):
+                return [
+                    PoseResult(
+                        bbox=[10, 20, 110, 220],
+                        confidence=0.9,
+                        keypoints=[
+                            Keypoint(x=float(i), y=float(i + 1), confidence=0.8)
+                            for i in range(17)
+                        ],
+                    )
+                ]
+
+        processor._detector = StubDetector()
+        processor._classifier = StubActionClassifier()
+
+        result = {}
+        for frame_idx in range(32):
+            result = processor._process_frame(
+                np.zeros((240, 320, 3), dtype=np.uint8),
+                frame_idx,
+                fps=16.0,
+            )
+
+        assert result["action"] == "squatting"
+        assert result["confidence"] == pytest.approx(0.85)
+        assert result["actions"][0]["action"] == "squatting"
+        assert result["actions"][0]["confidence"] == pytest.approx(0.85)
 
     def test_process_frame_returns_empty_detection_when_no_person(self, processor):
         """Test no-person frames do not produce a fake centered skeleton."""
@@ -180,6 +233,7 @@ class TestVideoProcessor:
             "action": "none",
             "confidence": 0.0,
             "detections": [],
+            "actions": [],
         }
 
 

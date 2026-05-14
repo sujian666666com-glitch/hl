@@ -12,8 +12,12 @@ import threading
 import cv2
 import numpy as np
 
+from action.classifier import ActionClassifier, create_classifier
+from action.features import FeatureExtractor
+from action.window import SlidingWindowBuffer
 from config import get_config
 from logging_config import get_logger
+from vision.tracker import KeypointSmoother
 from vision.pose_infer import PoseDetector, PoseResult
 
 logger = get_logger(__name__)
@@ -61,6 +65,11 @@ class VideoProcessor:
         self._processing_threads: Dict[str, threading.Thread] = {}
         self._detector: Optional[PoseDetector] = None
         self._detector_lock = threading.Lock()
+        self._classifier: Optional[ActionClassifier] = None
+        self._feature_extractor = FeatureExtractor()
+        self._window_buffer = SlidingWindowBuffer(default_window_size=32)
+        self._smoother = KeypointSmoother()
+        self._last_actions: Dict[int, Dict[str, float]] = {}
 
     def validate_file(self, filename: str, file_size: int) -> tuple[bool, str]:
         """Validate uploaded file.
@@ -151,6 +160,9 @@ class VideoProcessor:
 
             frame_idx = 0
             action_counts: Dict[str, int] = {}
+            action_durations: Dict[str, float] = {}
+            frame_duration = 1.0 / state.fps if state.fps > 0 else 0.0
+            self._reset_action_state()
 
             while not state.cancel_flag:
                 ret, frame = cap.read()
@@ -158,7 +170,7 @@ class VideoProcessor:
                     break
 
                 # Process frame with the real YOLO Pose detector.
-                result = self._process_frame(frame, frame_idx)
+                result = self._process_frame(frame, frame_idx, state.fps)
                 timestamp = frame_idx / state.fps
 
                 # Update state
@@ -166,8 +178,16 @@ class VideoProcessor:
                 state.current_action = result.get("action", "unknown")
 
                 # Track action counts
-                action = result.get("action", "unknown")
-                action_counts[action] = action_counts.get(action, 0) + 1
+                frame_actions = result.get("actions", [])
+                if frame_actions:
+                    for action_event in frame_actions:
+                        action = action_event.get("action", "unknown")
+                        action_counts[action] = action_counts.get(action, 0) + 1
+                        action_durations[action] = action_durations.get(action, 0.0) + frame_duration
+                else:
+                    action = result.get("action", "unknown")
+                    action_counts[action] = action_counts.get(action, 0) + 1
+                    action_durations[action] = action_durations.get(action, 0.0) + frame_duration
 
                 # Store frame result
                 state.frames_results.append(
@@ -175,16 +195,7 @@ class VideoProcessor:
                         "frame_number": frame_idx,
                         "timestamp": timestamp,
                         "detections": result.get("detections", []),
-                        "actions": [
-                            {
-                                "timestamp": timestamp,
-                                "track_id": det.get("track_id", 0),
-                                "action": action,
-                                "confidence": result.get("confidence", 0.0),
-                                "is_start": True,
-                            }
-                            for det in result.get("detections", [])
-                        ],
+                        "actions": frame_actions,
                     }
                 )
 
@@ -197,6 +208,7 @@ class VideoProcessor:
             else:
                 state.status = "completed"
                 state.action_counts = action_counts
+                state.action_durations = action_durations
                 state.completed_at = time.time()
                 logger.info(
                     f"Completed processing video {video_id}: {frame_idx} frames"
@@ -207,11 +219,12 @@ class VideoProcessor:
             state.error_message = str(e)
             logger.error(f"Error processing video {video_id}: {e}")
 
-    def _process_frame(self, frame: np.ndarray, frame_idx: int) -> Dict:
+    def _process_frame(self, frame: np.ndarray, frame_idx: int, fps: float = 25.0) -> Dict:
         """Process a single frame for pose detection.
 
-        Action classification is intentionally conservative until a trained
-        temporal classifier is wired in; this method only reports pose status.
+        Uses the existing keypoint feature pipeline and rule/ensemble classifier
+        to emit one of the configured 8 action classes once the temporal window
+        is ready.
         """
         pose_results = self._get_detector().infer(frame)
         detections = [
@@ -224,15 +237,75 @@ class VideoProcessor:
                 "action": "none",
                 "confidence": 0.0,
                 "detections": [],
+                "actions": [],
             }
 
-        confidence = float(np.mean([pose.confidence for pose in pose_results]))
+        timestamp = frame_idx / fps if fps > 0 else float(frame_idx)
+        frame_actions = []
+        for detection in detections:
+            track_id = detection["track_id"]
+            detection["timestamp"] = timestamp
+            keypoints = np.array(
+                [
+                    [kp["x"], kp["y"], kp["confidence"]]
+                    for kp in detection["keypoints"]
+                ],
+                dtype=np.float32,
+            )
+            smoothed_keypoints = self._smoother.smooth(track_id, keypoints)
+            is_ready, sequence = self._window_buffer.update(
+                track_id,
+                smoothed_keypoints,
+                timestamp,
+            )
+
+            if is_ready and sequence is not None:
+                features = self._feature_extractor.extract_sequence_features(
+                    sequence,
+                    image_size=(frame.shape[1], frame.shape[0]),
+                    fps=fps,
+                )
+                action, confidence = self._get_classifier().predict(features)
+                self._last_actions[track_id] = {
+                    "action": action,
+                    "confidence": float(confidence),
+                }
+            else:
+                last_action = self._last_actions.get(track_id)
+                action = last_action["action"] if last_action else "collecting/采集中"
+                confidence = float(last_action["confidence"]) if last_action else 0.0
+
+            frame_actions.append(
+                {
+                    "timestamp": timestamp,
+                    "track_id": track_id,
+                    "action": action,
+                    "confidence": float(confidence),
+                    "is_start": True,
+                }
+            )
+
+        primary_action = frame_actions[0]["action"]
+        primary_confidence = frame_actions[0]["confidence"]
 
         return {
-            "action": "pose_detected/采集中",
-            "confidence": confidence,
+            "action": primary_action,
+            "confidence": primary_confidence,
             "detections": detections,
+            "actions": frame_actions,
         }
+
+    def _get_classifier(self) -> ActionClassifier:
+        """Lazily create the shared action classifier for video processing."""
+        if self._classifier is None:
+            self._classifier = create_classifier("rule")
+        return self._classifier
+
+    def _reset_action_state(self):
+        """Reset temporal action buffers for a new video processing job."""
+        self._window_buffer.clear()
+        self._smoother = KeypointSmoother()
+        self._last_actions.clear()
 
     def _get_detector(self) -> PoseDetector:
         """Lazily load the shared YOLO Pose detector for video processing."""

@@ -154,7 +154,7 @@ class RuleBasedClassifier(ActionClassifier):
         # Check for periodic motion (running, jumping)
         ankle_velocities = []
         for ankle_idx in [15, 16]:  # left_ankle, right_ankle
-            if ankle_velocities < features.shape[1] - 2:
+            if ankle_idx * 2 + 1 < features.shape[1]:
                 ankle_velocities.extend(velocities[:, ankle_idx * 2])  # x velocity
                 ankle_velocities.extend(velocities[:, ankle_idx * 2 + 1])  # y velocity
 
