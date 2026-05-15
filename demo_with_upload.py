@@ -541,43 +541,63 @@ HTML_TEMPLATE = """
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>姿态识别演示 - Pose Action MVP</title>
+    <title>人体姿态识别系统</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            min-height: 100vh;
-            color: #fff;
+        :root {
+            --bg: #09111f;
+            --panel: rgba(14, 24, 42, 0.82);
+            --panel-strong: rgba(18, 31, 54, 0.94);
+            --line: rgba(148, 163, 184, 0.18);
+            --muted: #94a3b8;
+            --text: #eef6ff;
+            --cyan: #20d3ff;
+            --blue: #3b82f6;
+            --green: #22c55e;
         }
-        .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+        body {
+            font-family: Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            background:
+                radial-gradient(circle at 20% 0%, rgba(32, 211, 255, 0.14), transparent 28%),
+                radial-gradient(circle at 86% 12%, rgba(59, 130, 246, 0.16), transparent 30%),
+                linear-gradient(135deg, #08111f 0%, #111827 48%, #101827 100%);
+            min-height: 100vh;
+            color: var(--text);
+        }
+        .container { max-width: 1440px; margin: 0 auto; padding: 28px; }
         header {
-            text-align: center;
-            padding: 20px 0;
-            border-bottom: 1px solid #333;
-            margin-bottom: 20px;
+            text-align: left;
+            padding: 28px 32px;
+            margin-bottom: 22px;
+            border: 1px solid var(--line);
+            border-radius: 18px;
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(15, 35, 58, 0.72));
+            box-shadow: 0 18px 60px rgba(0, 0, 0, 0.32);
         }
         header h1 {
-            font-size: 2em;
-            background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+            font-size: 2.4em;
+            line-height: 1.1;
+            letter-spacing: 0;
+            background: linear-gradient(90deg, #f8fbff, var(--cyan));
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
         }
-        header p { color: #888; margin-top: 10px; }
+        header p { color: var(--muted); margin-top: 12px; font-size: 1em; }
 
         /* 上传区域 */
         .upload-section {
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 15px;
+            background: var(--panel);
+            border-radius: 16px;
             padding: 30px;
-            margin-bottom: 20px;
-            border: 2px dashed #333;
+            margin-bottom: 22px;
+            border: 1px dashed rgba(32, 211, 255, 0.32);
             text-align: center;
             transition: all 0.3s;
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.18);
         }
-        .upload-section:hover { border-color: #00d2ff; }
-        .upload-section h3 { color: #00d2ff; margin-bottom: 15px; }
-        .upload-section p { color: #888; margin-bottom: 20px; }
+        .upload-section:hover { border-color: var(--cyan); background: rgba(14, 32, 55, 0.9); }
+        .upload-section h3 { color: var(--cyan); margin-bottom: 15px; }
+        .upload-section p { color: var(--muted); margin-bottom: 20px; }
 
         .file-input-wrapper {
             position: relative;
@@ -602,44 +622,47 @@ HTML_TEMPLATE = """
             display: inline-block;
             margin: 5px;
             text-decoration: none;
+            font-weight: 700;
         }
         .btn-primary {
-            background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+            background: linear-gradient(90deg, var(--cyan), var(--blue));
             color: white;
+            box-shadow: 0 12px 28px rgba(32, 211, 255, 0.2);
         }
         .btn-primary:hover {
             transform: translateY(-2px);
             box-shadow: 0 4px 15px rgba(0, 210, 255, 0.4);
         }
         .btn-secondary {
-            background: rgba(255, 255, 255, 0.1);
+            background: rgba(148, 163, 184, 0.14);
             color: white;
-            border: 1px solid #333;
+            border: 1px solid var(--line);
         }
-        .btn-secondary:hover { background: rgba(255, 255, 255, 0.2); }
+        .btn-secondary:hover { background: rgba(148, 163, 184, 0.22); }
         .btn-danger { background: #f44336; color: white; }
-        .btn-success { background: #4CAF50; color: white; }
+        .btn-success { background: var(--green); color: white; }
 
         /* 主内容 */
         .main-content {
             display: grid;
             grid-template-columns: 2fr 1fr;
-            gap: 20px;
+            gap: 22px;
         }
 
         /* 视频区域 */
         .video-section {
-            background: #0f0f1a;
-            border-radius: 15px;
+            background: var(--panel-strong);
+            border: 1px solid var(--line);
+            border-radius: 16px;
             overflow: hidden;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+            box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
         }
         .video-header {
-            padding: 15px 20px;
-            background: rgba(0, 0, 0, 0.3);
-            border-bottom: 1px solid #333;
+            padding: 16px 20px;
+            background: rgba(8, 17, 31, 0.72);
+            border-bottom: 1px solid var(--line);
         }
-        .video-header h3 { color: #00d2ff; font-size: 1.1em; }
+        .video-header h3 { color: var(--cyan); font-size: 1.08em; }
         .video-container {
             width: 100%;
             background: #000;
@@ -663,18 +686,18 @@ HTML_TEMPLATE = """
         /* 进度条 */
         .progress-section {
             padding: 15px 20px;
-            background: rgba(0, 0, 0, 0.2);
+            background: rgba(8, 17, 31, 0.62);
         }
         .progress-bar {
             width: 100%;
             height: 8px;
-            background: #333;
+            background: rgba(148, 163, 184, 0.18);
             border-radius: 4px;
             overflow: hidden;
         }
         .progress-bar .fill {
             height: 100%;
-            background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+            background: linear-gradient(90deg, var(--cyan), var(--blue));
             transition: width 0.3s;
         }
         .progress-text {
@@ -682,21 +705,23 @@ HTML_TEMPLATE = """
             justify-content: space-between;
             margin-top: 8px;
             font-size: 12px;
-            color: #888;
+            color: var(--muted);
         }
 
         /* 姿势统计面板 */
         .stats-panel {
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 15px;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 16px;
             padding: 20px;
             backdrop-filter: blur(10px);
+            box-shadow: 0 18px 50px rgba(0, 0, 0, 0.24);
         }
         .stats-panel h3 {
-            color: #00d2ff;
+            color: var(--cyan);
             margin-bottom: 15px;
             font-size: 1.1em;
-            border-bottom: 1px solid #333;
+            border-bottom: 1px solid var(--line);
             padding-bottom: 10px;
         }
 
@@ -708,11 +733,12 @@ HTML_TEMPLATE = """
             margin-bottom: 20px;
         }
         .action-card {
-            background: rgba(0, 0, 0, 0.2);
-            border-radius: 10px;
-            padding: 15px;
+            background: rgba(8, 17, 31, 0.58);
+            border-radius: 12px;
+            padding: 14px;
             text-align: center;
             border-left: 3px solid;
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
         }
         .action-card .count {
             font-size: 1.8em;
@@ -721,14 +747,15 @@ HTML_TEMPLATE = """
         }
         .action-card .label {
             font-size: 0.75em;
-            color: #888;
+            color: var(--muted);
             margin-top: 5px;
         }
 
         /* 当前动作 */
         .current-action {
-            background: linear-gradient(135deg, rgba(0, 210, 255, 0.2), rgba(58, 123, 213, 0.2));
-            border-radius: 10px;
+            background: linear-gradient(135deg, rgba(32, 211, 255, 0.16), rgba(59, 130, 246, 0.2));
+            border: 1px solid rgba(32, 211, 255, 0.22);
+            border-radius: 14px;
             padding: 20px;
             text-align: center;
             margin-bottom: 20px;
@@ -736,18 +763,18 @@ HTML_TEMPLATE = """
         .current-action .action-name {
             font-size: 1.5em;
             font-weight: bold;
-            color: #00d2ff;
+            color: var(--cyan);
         }
         .current-action .confidence {
             font-size: 0.9em;
-            color: #888;
+            color: var(--muted);
             margin-top: 5px;
         }
 
         /* 视频信息 */
         .video-info {
-            background: rgba(0, 0, 0, 0.2);
-            border-radius: 10px;
+            background: rgba(8, 17, 31, 0.58);
+            border-radius: 12px;
             padding: 15px;
             margin-bottom: 20px;
         }
@@ -758,8 +785,8 @@ HTML_TEMPLATE = """
             border-bottom: 1px solid rgba(255,255,255,0.1);
         }
         .info-row:last-child { border-bottom: none; }
-        .info-label { color: #888; }
-        .info-value { color: #00d2ff; font-weight: bold; }
+        .info-label { color: var(--muted); }
+        .info-value { color: var(--cyan); font-weight: bold; }
 
         /* 按钮 */
         .action-buttons {
@@ -784,9 +811,9 @@ HTML_TEMPLATE = """
             gap: 8px;
             padding: 6px;
             margin-bottom: 20px;
-            background: rgba(255, 255, 255, 0.06);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.74);
+            border: 1px solid var(--line);
+            border-radius: 12px;
         }
         .mode-tab {
             padding: 10px 18px;
@@ -798,14 +825,15 @@ HTML_TEMPLATE = """
             font-size: 14px;
         }
         .mode-tab.active {
-            background: #00d2ff;
+            background: var(--cyan);
             color: #07111f;
             font-weight: 700;
         }
         .mode-panel.hidden { display: none; }
         .camera-section {
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 15px;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 16px;
             padding: 20px;
             margin-bottom: 20px;
         }
@@ -847,18 +875,18 @@ HTML_TEMPLATE = """
             gap: 10px;
         }
         .metric-card {
-            background: rgba(0, 0, 0, 0.24);
-            border-radius: 10px;
+            background: rgba(8, 17, 31, 0.58);
+            border-radius: 12px;
             padding: 14px;
         }
         .metric-label { color: #8d99aa; font-size: 12px; }
-        .metric-value { color: #00d2ff; font-size: 22px; font-weight: 700; margin-top: 6px; }
+        .metric-value { color: var(--cyan); font-size: 22px; font-weight: 700; margin-top: 6px; }
         .camera-status {
             min-height: 42px;
             margin-top: 14px;
             padding: 12px;
             border-radius: 10px;
-            background: rgba(0, 0, 0, 0.22);
+            background: rgba(8, 17, 31, 0.58);
             color: #cbd5e1;
         }
         .camera-actions {
@@ -877,8 +905,8 @@ HTML_TEMPLATE = """
 <body>
     <div class="container">
         <header>
-            <h1>🏃 Pose Action MVP</h1>
-            <p>Real-time Human Pose Estimation & Action Recognition</p>
+            <h1>人体姿态识别系统</h1>
+            <p>实时人体姿态检测与动作识别平台</p>
         </header>
 
         {% with messages = get_flashed_messages() %}

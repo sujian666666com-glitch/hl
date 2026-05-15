@@ -17,6 +17,9 @@ def test_index_renders_eight_action_cards():
     html = response.get_data(as_text=True)
 
     assert response.status_code == 200
+    assert "<title>人体姿态识别系统</title>" in html
+    assert "<h1>人体姿态识别系统</h1>" in html
+    assert "Pose Action MVP" not in html
     for label in ["站立/行走", "跑步", "跳跃", "深蹲", "弓步", "俯卧撑", "仰卧起坐", "挥臂"]:
         assert label in html
     assert "pose_detected/采集中" not in html
