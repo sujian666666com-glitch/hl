@@ -1099,6 +1099,7 @@ HTML_TEMPLATE = """
         let cameraStream = null;
         let cameraTimer = null;
         let sendingFrame = false;
+        let cameraStarting = false;
         let paused = false;
         let sentFrames = 0;
         let fpsWindowStart = performance.now();
@@ -1120,11 +1121,41 @@ HTML_TEMPLATE = """
             statusEl.style.color = isError ? '#ffb4b4' : '#cbd5e1';
         }
 
+        function getCameraErrorMessage(error) {
+            if (!window.isSecureContext) {
+                return '浏览器要求在 localhost 或 HTTPS 页面中调用摄像头';
+            }
+            if (!error || !error.name) {
+                return error && error.message ? error.message : '未知错误';
+            }
+            if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+                return '摄像头权限被拒绝，请在浏览器地址栏或系统隐私设置中允许摄像头访问';
+            }
+            if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+                return '没有找到可用摄像头设备';
+            }
+            if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+                return '摄像头被其他应用占用，关闭占用摄像头的应用后再试';
+            }
+            if (error.name === 'SecurityError') {
+                return '当前浏览器安全策略阻止摄像头访问，请使用 localhost 或系统浏览器打开';
+            }
+            return error.message || error.name;
+        }
+
         async function startCamera() {
+            if (cameraStarting) {
+                return;
+            }
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                 setCameraStatus('当前浏览器不支持摄像头 API', true);
                 return;
             }
+
+            cameraStarting = true;
+            startBtn.disabled = true;
+            startBtn.textContent = '请求权限中...';
+            setCameraStatus('正在请求摄像头权限，请在浏览器弹窗中选择允许');
 
             try {
                 cameraStream = await navigator.mediaDevices.getUserMedia({
@@ -1138,6 +1169,7 @@ HTML_TEMPLATE = """
                 stopBtn.disabled = false;
                 pauseBtn.disabled = false;
                 paused = false;
+                startBtn.textContent = '检测中';
                 pauseBtn.textContent = '暂停画面';
                 sentFrames = 0;
                 fpsWindowStart = performance.now();
@@ -1149,12 +1181,21 @@ HTML_TEMPLATE = """
                 cameraTimer = window.setInterval(sendCameraFrame, 800);
                 sendCameraFrame();
             } catch (error) {
-                setCameraStatus(`摄像头启动失败: ${error.message}`, true);
-                stopCamera();
+                stopCamera({ showStoppedStatus: false });
+                setCameraStatus(`摄像头启动失败: ${getCameraErrorMessage(error)}`, true);
+            } finally {
+                cameraStarting = false;
+                if (!cameraStream) {
+                    startBtn.disabled = false;
+                    startBtn.textContent = '开始检测';
+                }
             }
         }
 
-        function stopCamera() {
+        function stopCamera(options = {}) {
+            if (options instanceof Event) {
+                options = {};
+            }
             if (cameraTimer) {
                 window.clearInterval(cameraTimer);
                 cameraTimer = null;
@@ -1168,11 +1209,15 @@ HTML_TEMPLATE = """
             cameraOverlay.classList.add('hidden');
             cameraEmpty.style.display = 'block';
             startBtn.disabled = false;
+            startBtn.textContent = '开始检测';
             stopBtn.disabled = true;
             pauseBtn.disabled = true;
             sendingFrame = false;
+            cameraStarting = false;
             paused = false;
-            setCameraStatus('摄像头已停止');
+            if (options.showStoppedStatus !== false) {
+                setCameraStatus('摄像头已停止');
+            }
         }
 
         function togglePause() {
