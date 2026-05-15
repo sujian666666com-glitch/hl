@@ -8,9 +8,11 @@ from pathlib import Path
 import tempfile
 import time
 import json
+import csv
 import base64
 import threading
 import subprocess
+import html
 from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -795,6 +797,44 @@ HTML_TEMPLATE = """
             flex-wrap: wrap;
         }
         .action-buttons .btn { flex: 1; min-width: 120px; }
+        .export-menu {
+            position: relative;
+            flex: 1;
+            min-width: 150px;
+        }
+        .export-menu > .btn {
+            width: 100%;
+            margin: 5px 0;
+        }
+        .export-options {
+            display: none;
+            position: absolute;
+            right: 0;
+            top: calc(100% + 4px);
+            width: 190px;
+            padding: 8px;
+            border-radius: 12px;
+            background: rgba(8, 17, 31, 0.98);
+            border: 1px solid var(--line);
+            box-shadow: 0 18px 42px rgba(0, 0, 0, 0.36);
+            z-index: 20;
+        }
+        .export-menu:hover .export-options,
+        .export-menu:focus-within .export-options {
+            display: block;
+        }
+        .export-options a {
+            display: block;
+            padding: 10px 12px;
+            border-radius: 8px;
+            color: var(--text);
+            text-decoration: none;
+            font-size: 14px;
+        }
+        .export-options a:hover {
+            background: rgba(32, 211, 255, 0.14);
+            color: var(--cyan);
+        }
 
         .flash-message {
             padding: 10px 20px;
@@ -1069,7 +1109,14 @@ HTML_TEMPLATE = """
                 <div class="action-buttons">
                     {% if processed_video %}
                     <a href="{{ url_for('download_video') }}" class="btn btn-success">📥 下载处理视频</a>
-                    <a href="{{ url_for('export_results') }}" class="btn btn-primary">📊 导出报告</a>
+                    <div class="export-menu">
+                        <button type="button" class="btn btn-primary">📊 导出报告 ▾</button>
+                        <div class="export-options" role="menu" aria-label="导出报告格式">
+                            <a href="{{ url_for('export_results', format='json') }}">导出 JSON</a>
+                            <a href="{{ url_for('export_results', format='csv') }}">导出 CSV</a>
+                            <a href="{{ url_for('export_results', format='html') }}">导出 HTML</a>
+                        </div>
+                    </div>
                     <a href="{{ url_for('clear_video') }}" class="btn btn-danger">🗑️ 清除</a>
                     {% endif %}
                 </div>
@@ -1391,14 +1438,9 @@ def download_video():
     return redirect(url_for('index'))
 
 
-@app.route('/export')
-def export_results():
-    """导出检测结果报告"""
-    if not processing_stats['total_frames']:
-        flash('没有可导出的数据')
-        return redirect(url_for('index'))
-
-    report = {
+def build_detection_report():
+    """构建检测报告数据。"""
+    return {
         "export_time": datetime.now().isoformat(),
         "video_info": {
             "filename": os.path.basename(current_video_path) if current_video_path else None,
@@ -1408,17 +1450,105 @@ def export_results():
         },
         "action_counts": processing_stats['action_counts'],
         "action_durations": processing_stats['action_durations'],
+        "action_summary": build_action_summary(processing_stats['action_counts']),
         "keypoint_info": {
             "model": "COCO-17",
             "keypoints": KEYPOINT_NAMES
         }
     }
 
+
+def export_report_json(report):
+    """导出 JSON 报告。"""
     report_path = os.path.join(app.config['PROCESSED_FOLDER'], 'detection_report.json')
     with open(report_path, 'w', encoding='utf-8') as f:
         json.dump(report, f, indent=2, ensure_ascii=False)
-
     return send_file(report_path, as_attachment=True, download_name='detection_report.json')
+
+
+def export_report_csv(report):
+    """导出 CSV 报告。"""
+    report_path = os.path.join(app.config['PROCESSED_FOLDER'], 'detection_report.csv')
+    with open(report_path, 'w', newline='', encoding='utf-8-sig') as f:
+        writer = csv.writer(f)
+        writer.writerow(["section", "name", "value", "duration_seconds", "percentage"])
+        writer.writerow(["video", "filename", report["video_info"]["filename"] or "", "", ""])
+        writer.writerow(["video", "total_frames", report["video_info"]["total_frames"], "", ""])
+        writer.writerow(["video", "fps", report["video_info"]["fps"], "", ""])
+        writer.writerow(["video", "duration_seconds", report["video_info"]["duration_seconds"], "", ""])
+        for item in report["action_summary"]:
+            action = item["action"]
+            writer.writerow([
+                "action",
+                item["label"],
+                item["count"],
+                f"{report['action_durations'].get(action, 0.0):.2f}",
+                f"{item['percentage']:.1f}",
+            ])
+    return send_file(report_path, as_attachment=True, download_name='detection_report.csv')
+
+
+def export_report_html(report):
+    """导出 HTML 报告。"""
+    rows = "\n".join(
+        f"<tr><td>{html.escape(item['label'])}</td><td>{item['count']}</td>"
+        f"<td>{report['action_durations'].get(item['action'], 0.0):.2f}</td>"
+        f"<td>{item['percentage']:.1f}%</td></tr>"
+        for item in report["action_summary"]
+    )
+    video_name = html.escape(report["video_info"]["filename"] or "未命名视频")
+    report_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>人体姿态识别报告</title>
+    <style>
+        body {{ font-family: Arial, 'Microsoft YaHei', sans-serif; margin: 32px; color: #111827; }}
+        h1 {{ color: #0f172a; }}
+        .meta {{ margin: 16px 0 24px; color: #475569; line-height: 1.8; }}
+        table {{ width: 100%; border-collapse: collapse; }}
+        th, td {{ border: 1px solid #dbe3ef; padding: 10px 12px; text-align: left; }}
+        th {{ background: #eef6ff; }}
+    </style>
+</head>
+<body>
+    <h1>人体姿态识别报告</h1>
+    <div class="meta">
+        <div>视频文件：{video_name}</div>
+        <div>总帧数：{report["video_info"]["total_frames"]}</div>
+        <div>帧率：{report["video_info"]["fps"]:.1f} FPS</div>
+        <div>视频时长：{report["video_info"]["duration_seconds"]:.1f} 秒</div>
+        <div>导出时间：{html.escape(report["export_time"])}</div>
+    </div>
+    <table>
+        <thead><tr><th>动作</th><th>识别次数</th><th>持续时长(秒)</th><th>占比</th></tr></thead>
+        <tbody>{rows}</tbody>
+    </table>
+</body>
+</html>"""
+    report_path = os.path.join(app.config['PROCESSED_FOLDER'], 'detection_report.html')
+    with open(report_path, 'w', encoding='utf-8') as f:
+        f.write(report_html)
+    return send_file(report_path, as_attachment=True, download_name='detection_report.html')
+
+
+@app.route('/export')
+def export_results():
+    """导出检测结果报告"""
+    if not processing_stats['total_frames']:
+        flash('没有可导出的数据')
+        return redirect(url_for('index'))
+
+    export_format = request.args.get('format', 'json').lower()
+    report = build_detection_report()
+    if export_format == 'csv':
+        return export_report_csv(report)
+    if export_format == 'html':
+        return export_report_html(report)
+    if export_format != 'json':
+        flash('不支持的导出格式')
+        return redirect(url_for('index'))
+    return export_report_json(report)
 
 
 @app.route('/clear')

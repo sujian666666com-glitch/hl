@@ -23,6 +23,10 @@ def test_index_renders_eight_action_cards():
     assert "正在请求摄像头权限" in html
     assert "getCameraErrorMessage" in html
     assert "showStoppedStatus: false" in html
+    assert "导出报告 ▾" in html
+    assert "format=json" in html
+    assert "format=csv" in html
+    assert "format=html" in html
     for label in ["站立/行走", "跑步", "跳跃", "深蹲", "弓步", "俯卧撑", "仰卧起坐", "挥臂"]:
         assert label in html
     assert "pose_detected/采集中" not in html
@@ -99,3 +103,35 @@ def test_processed_metadata_restores_panel_state(tmp_path):
         demo.processing_stats["current_action"] = original_current
         demo.processing_stats["action_counts"] = original_counts
         demo.processing_stats["total_frames"] = original_total
+
+
+def test_export_results_supports_multiple_formats():
+    """Flask demo export menu should provide JSON, CSV, and HTML reports."""
+    client = demo.app.test_client()
+    original_total = demo.processing_stats["total_frames"]
+    original_counts = demo.processing_stats["action_counts"]
+    original_durations = demo.processing_stats["action_durations"]
+    try:
+        counts = demo.create_action_counts()
+        counts["standing/walking"] = 3
+        durations = {action: 0.0 for action in demo.DISPLAY_ACTIONS}
+        durations["standing/walking"] = 1.5
+        demo.processing_stats["total_frames"] = 3
+        demo.processing_stats["action_counts"] = counts
+        demo.processing_stats["action_durations"] = durations
+
+        json_response = client.get("/export?format=json")
+        csv_response = client.get("/export?format=csv")
+        html_response = client.get("/export?format=html")
+
+        assert json_response.status_code == 200
+        assert json_response.headers["Content-Type"].startswith("application/json")
+        assert csv_response.status_code == 200
+        assert csv_response.headers["Content-Type"].startswith("text/csv")
+        assert html_response.status_code == 200
+        assert html_response.headers["Content-Type"].startswith("text/html")
+        assert "人体姿态识别报告" in html_response.get_data(as_text=True)
+    finally:
+        demo.processing_stats["total_frames"] = original_total
+        demo.processing_stats["action_counts"] = original_counts
+        demo.processing_stats["action_durations"] = original_durations
