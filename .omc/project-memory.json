@@ -1,0 +1,139 @@
+{
+  "version": "1.0.0",
+  "lastScanned": 1778691960552,
+  "projectRoot": "/Users/ik/Desktop/hl",
+  "techStack": {
+    "languages": [
+      {
+        "name": "Python",
+        "version": null,
+        "confidence": "high",
+        "markers": [
+          "pyproject.toml"
+        ]
+      }
+    ],
+    "frameworks": [
+      {
+        "name": "fastapi",
+        "version": null,
+        "category": "backend"
+      },
+      {
+        "name": "pytest",
+        "version": null,
+        "category": "testing"
+      }
+    ],
+    "packageManager": null,
+    "runtime": null
+  },
+  "build": {
+    "buildCommand": null,
+    "testCommand": "pytest",
+    "lintCommand": "ruff check",
+    "devCommand": null,
+    "scripts": {}
+  },
+  "conventions": {
+    "namingStyle": null,
+    "importStyle": null,
+    "testPattern": null,
+    "fileOrganization": null
+  },
+  "structure": {
+    "isMonorepo": false,
+    "workspaces": [],
+    "mainDirectories": [
+      "src",
+      "tests"
+    ],
+    "gitBranches": null
+  },
+  "customNotes": [],
+  "directoryMap": {
+    "configs": {
+      "path": "configs",
+      "purpose": null,
+      "fileCount": 3,
+      "lastAccessed": 1778691960548,
+      "keyFiles": [
+        "action_labels.yaml",
+        "pose_dataset.yaml",
+        "pose_train.yaml"
+      ]
+    },
+    "openspec": {
+      "path": "openspec",
+      "purpose": null,
+      "fileCount": 2,
+      "lastAccessed": 1778691960548,
+      "keyFiles": [
+        "AGENTS.md",
+        "project.md"
+      ]
+    },
+    "src": {
+      "path": "src",
+      "purpose": "Source code",
+      "fileCount": 3,
+      "lastAccessed": 1778691960548,
+      "keyFiles": [
+        "__init__.py",
+        "config.py",
+        "logging_config.py"
+      ]
+    },
+    "tests": {
+      "path": "tests",
+      "purpose": "Test files",
+      "fileCount": 5,
+      "lastAccessed": 1778691960548,
+      "keyFiles": [
+        "__init__.py",
+        "conftest.py",
+        "test_pose_parse.py",
+        "test_tracking.py",
+        "test_video_upload.py"
+      ]
+    },
+    "src/app": {
+      "path": "src/app",
+      "purpose": "Application code",
+      "fileCount": 4,
+      "lastAccessed": 1778691960549,
+      "keyFiles": [
+        "__init__.py",
+        "main.py",
+        "schemas.py"
+      ]
+    }
+  },
+  "hotPaths": [
+    {
+      "path": "",
+      "accessCount": 2,
+      "lastAccessed": 1778691974337,
+      "type": "directory"
+    },
+    {
+      "path": "src/ui/streamlit_app.py",
+      "accessCount": 2,
+      "lastAccessed": 1778692917217,
+      "type": "file"
+    },
+    {
+      "path": "pyproject.toml",
+      "accessCount": 1,
+      "lastAccessed": 1778691979986,
+      "type": "file"
+    },
+    {
+      "path": "README.md",
+      "accessCount": 1,
+      "lastAccessed": 1778691984275,
+      "type": "file"
+    }
+  ],
+  "userDirectives": []
+}
