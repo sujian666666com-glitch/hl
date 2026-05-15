@@ -23,6 +23,9 @@ def test_index_renders_eight_action_cards():
     assert "正在请求摄像头权限" in html
     assert "getCameraErrorMessage" in html
     assert "showStoppedStatus: false" in html
+    assert "const cameraDetectIntervalMs = 400;" in html
+    assert "const cameraUploadWidth = 480;" in html
+    assert "cameraVideo.classList.add('hidden');\n                fpsEl" not in html
     assert "导出报告 ▾" in html
     assert "format=json" in html
     assert "format=csv" in html

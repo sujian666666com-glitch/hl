@@ -897,6 +897,20 @@ HTML_TEMPLATE = """
             max-height: 560px;
             object-fit: contain;
         }
+        #camera-video {
+            display: block;
+            position: relative;
+            z-index: 1;
+        }
+        #camera-overlay {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            z-index: 2;
+            pointer-events: none;
+        }
         #camera-video.hidden, #camera-overlay.hidden, #camera-canvas { display: none; }
         .camera-empty {
             color: #6d7788;
@@ -1150,6 +1164,8 @@ HTML_TEMPLATE = """
         let paused = false;
         let sentFrames = 0;
         let fpsWindowStart = performance.now();
+        const cameraDetectIntervalMs = 400;
+        const cameraUploadWidth = 480;
 
         function setMode(mode) {
             tabs.forEach(tab => tab.classList.toggle('active', tab.dataset.mode === mode));
@@ -1225,7 +1241,7 @@ HTML_TEMPLATE = """
                 cameraEmpty.style.display = 'none';
                 setCameraStatus('摄像头已启动，正在加载模型并检测...');
 
-                cameraTimer = window.setInterval(sendCameraFrame, 800);
+                cameraTimer = window.setInterval(sendCameraFrame, cameraDetectIntervalMs);
                 sendCameraFrame();
             } catch (error) {
                 stopCamera({ showStoppedStatus: false });
@@ -1280,8 +1296,11 @@ HTML_TEMPLATE = """
             sendingFrame = true;
 
             try {
-                const width = cameraVideo.videoWidth || 640;
-                const height = cameraVideo.videoHeight || 360;
+                const sourceWidth = cameraVideo.videoWidth || 640;
+                const sourceHeight = cameraVideo.videoHeight || 360;
+                const scale = Math.min(1, cameraUploadWidth / sourceWidth);
+                const width = Math.round(sourceWidth * scale);
+                const height = Math.round(sourceHeight * scale);
                 cameraCanvas.width = width;
                 cameraCanvas.height = height;
                 const ctx = cameraCanvas.getContext('2d');
@@ -1307,7 +1326,6 @@ HTML_TEMPLATE = """
 
                 cameraOverlay.src = data.overlay_image;
                 cameraOverlay.classList.remove('hidden');
-                cameraVideo.classList.add('hidden');
                 fpsEl.textContent = fps.toFixed(1);
                 personsEl.textContent = data.person_count;
                 latencyEl.textContent = `${Math.round(data.latency_ms)}ms`;
